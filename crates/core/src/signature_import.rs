@@ -1301,6 +1301,8 @@ mod tests {
         assert!(found[0].text.contains("Fett"));
     }
 
+    // Only drive-absolute paths (file:///C:/...) count as local images: Windows only.
+    #[cfg(windows)]
     #[test]
     fn thunderbird_local_images_need_to_exist() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1896,6 +1898,8 @@ mod tests {
         );
     }
 
+    // Only drive-absolute paths (file:///C:/...) count as local images: Windows only.
+    #[cfg(windows)]
     #[test]
     fn thunderbird_file_urls_must_be_local_drive_paths() {
         let tmp = tempfile::tempdir().unwrap();

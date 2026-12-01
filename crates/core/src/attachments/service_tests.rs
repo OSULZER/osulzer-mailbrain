@@ -810,6 +810,8 @@ async fn office_and_zip_files_keep_their_name_with_the_mark_of_the_web() {
     }
 }
 
+// Elsewhere mark-dependent types are saved as .txt up front (safe_save_name).
+#[cfg(windows)]
 #[tokio::test]
 async fn a_failed_mark_renames_a_mark_dependent_file_to_txt() {
     let mut f = fx(2);
