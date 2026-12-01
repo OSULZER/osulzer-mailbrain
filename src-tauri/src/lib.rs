@@ -400,12 +400,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Used only from Rust (`open_release_page`); the window gets no opener permissions.
         .plugin(tauri_plugin_opener::init())
-        // Used only from Rust (`startup`); the window gets no autostart permissions. The login
-        // start passes `--hidden`, so the app comes up in the tray; on macOS as a LaunchAgent.
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec![startup::HIDDEN_ARG]),
-        ))
+        // The login entry (`startup`), named after the product as before. The login start passes
+        // `--hidden`, so the app comes up in the tray; on macOS as a LaunchAgent.
+        .manage(startup::LoginStart::new(&context.package_info().name))
         .setup(setup)
         .on_window_event(|window, event| {
             // Closing only hides the window; "Beenden" in the tray ends the app.
