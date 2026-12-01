@@ -58,6 +58,8 @@
     "allow-dismiss-update",
     "allow-install-update",
     "allow-open-release-page",
+    "allow-get-autostart",
+    "allow-set-autostart",
     "core:event:default"
   ]
 }

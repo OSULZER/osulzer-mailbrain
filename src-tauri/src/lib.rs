@@ -3,6 +3,7 @@
 mod bridge;
 mod commands;
 mod events;
+mod startup;
 mod tray;
 mod updates;
 
@@ -238,6 +239,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(UiLanguage::System)
         .effective(system_lang());
     let db_for_updates = db.clone();
+    // A dev build must not register itself for the login start or record its own path: the
+    // data folder (and the login entry) are shared with an installed release.
+    if !cfg!(debug_assertions) {
+        startup::on_release_start(app.handle(), &db, &dir);
+    }
     app.manage(AppState {
         db,
         supervisor,
@@ -258,6 +264,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         updates::spawn_loop(app.handle().clone(), db_for_updates, updates);
     }
     tray::build(app.handle(), lang)?;
+    // The window is created hidden (`tauri.conf.json`); the login start keeps it in the tray.
+    if !startup::starts_hidden(&std::env::args().collect::<Vec<_>>()) {
+        tray::show_main_window(app.handle());
+    }
     Ok(())
 }
 
@@ -379,14 +389,23 @@ pub fn run() {
     }
     configure_native_libraries(data_dir.as_deref());
     let result = tauri::Builder::default()
-        // Must be registered first: a second start shows the running window and exits.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_main_window(app);
+        // Must be registered first: a second start shows the running window and exits (a second
+        // start with `--hidden` leaves the window as it is).
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !startup::starts_hidden(&args) {
+                tray::show_main_window(app);
+            }
         }))
         // Used only from Rust (`updates`); the window gets no updater permissions.
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Used only from Rust (`open_release_page`); the window gets no opener permissions.
         .plugin(tauri_plugin_opener::init())
+        // Used only from Rust (`startup`); the window gets no autostart permissions. The login
+        // start passes `--hidden`, so the app comes up in the tray; on macOS as a LaunchAgent.
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![startup::HIDDEN_ARG]),
+        ))
         .setup(setup)
         .on_window_event(|window, event| {
             // Closing only hides the window; "Beenden" in the tray ends the app.
@@ -456,6 +475,8 @@ pub fn run() {
             updates::dismiss_update,
             updates::install_update,
             updates::open_release_page,
+            startup::get_autostart,
+            startup::set_autostart,
         ])
         .run(context);
     // A failed build ends the process with an error code instead of a panic. (A failed database

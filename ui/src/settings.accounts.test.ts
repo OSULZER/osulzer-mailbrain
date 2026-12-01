@@ -124,7 +124,7 @@ test('the account choice at the top decides whose pages the menu shows', async (
   const groupsOf = [...nav(root).querySelectorAll('.settings-nav-group')]
     .map((g) => [...g.querySelectorAll('button')].map((b) => b.textContent));
   const seven = ['Verbindung & Absender', 'Rechte & Empfänger', 'Signaturen', 'Ordner', 'Anweisungen', 'Schreibstil', 'Bearbeitet-Markierung'];
-  expect(groupsOf).toEqual([['Sprache', 'Updates', 'Anhänge', 'Anweisungen für Agents', 'Sprachmodell'], ['Konten verwalten'], seven]);
+  expect(groupsOf).toEqual([['Sprache', 'Start', 'Updates', 'Anhänge', 'Anweisungen für Agents', 'Sprachmodell'], ['Konten verwalten'], seven]);
   expect(nav(root).querySelector('#set-nav-8-keyword')).toBeNull();
   expect(current(root)).toBe('set-nav-accounts');
   expect(nav(root).querySelectorAll('[aria-current]')).toHaveLength(1);

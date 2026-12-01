@@ -100,6 +100,13 @@ export interface UpdateStatus {
   release_url: string;
 }
 
+/** Mirrors `AutostartStatus` (src-tauri/src/startup.rs). */
+export interface AutostartStatus {
+  enabled: boolean;
+  /** False in a dev build: the switch cannot be used there. */
+  available: boolean;
+}
+
 /** Mirrors `LanguageInfo` (src-tauri/src/commands_settings/language.rs). */
 export interface LanguageInfo {
   setting: UiLanguageSetting;
@@ -337,6 +344,8 @@ export const api = {
   dismissUpdate: (version: string) => invoke<UpdateStatus>('dismiss_update', { version }),
   installUpdate: () => invoke<void>('install_update'),
   openReleasePage: () => invoke<void>('open_release_page'),
+  getAutostart: () => invoke<AutostartStatus>('get_autostart'),
+  setAutostart: (on: boolean) => invoke<AutostartStatus>('set_autostart', { on }),
   getAccountSettings: (id: number) =>
     invoke<AccountSettings>('get_account_settings', { accountId: id }),
   setPermissionLevel: (id: number, level: number) =>
