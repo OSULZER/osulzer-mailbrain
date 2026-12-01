@@ -43,6 +43,16 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # .cargo/config.toml points at the local tools/protoc; on CI use the installed one.
+      - name: Point cargo at protoc
+        shell: bash
+        run: |
+          p="$(command -v protoc)"
+          inc="$(dirname "$(dirname "$p")")/include"
+          if command -v cygpath > /dev/null; then p="$(cygpath -w "$p")"; inc="$(cygpath -w "$inc")"; fi
+          echo "PROTOC=$p" >> "$GITHUB_ENV"
+          echo "PROTOC_INCLUDE=$inc" >> "$GITHUB_ENV"
+
       - name: Check that the tag matches the app version
         if: matrix.os == 'ubuntu-22.04'
         env:
@@ -137,6 +147,16 @@ jobs:
       - uses: arduino/setup-protoc@v3
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # .cargo/config.toml points at the local tools/protoc; on CI use the installed one.
+      - name: Point cargo at protoc
+        shell: bash
+        run: |
+          p="$(command -v protoc)"
+          inc="$(dirname "$(dirname "$p")")/include"
+          if command -v cygpath > /dev/null; then p="$(cygpath -w "$p")"; inc="$(cygpath -w "$inc")"; fi
+          echo "PROTOC=$p" >> "$GITHUB_ENV"
+          echo "PROTOC_INCLUDE=$inc" >> "$GITHUB_ENV"
 
       - run: pnpm install --frozen-lockfile
 
