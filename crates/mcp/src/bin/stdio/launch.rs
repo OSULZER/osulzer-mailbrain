@@ -43,10 +43,23 @@ fn read_app_path(data_dir: &Path) -> Option<PathBuf> {
     (!text.is_empty()).then(|| PathBuf::from(text))
 }
 
+/// The working directory of the started app: its own folder, else the home folder. Never the
+/// client's: on Windows a running process's working directory cannot be deleted or renamed,
+/// so the tray app would lock the client's project folder.
+fn launch_dir(app: &Path) -> Option<PathBuf> {
+    app.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .or_else(dirs::home_dir)
+}
+
 /// Starts `app` with [`HIDDEN_ARG`], detached from the bridge: no inherited stdio (stdout is
 /// the MCP channel), no console window, its own process group, so it outlives the bridge.
 fn spawn_detached(app: &Path) -> std::io::Result<()> {
     let mut command = Command::new(app);
+    if let Some(dir) = launch_dir(app) {
+        command.current_dir(dir);
+    }
     command
         .arg(HIDDEN_ARG)
         .stdin(Stdio::null())
@@ -249,6 +262,15 @@ mod tests {
     fn a_failed_launch_counts_as_no_launch() {
         let starter = Starter::new(|| Err("no Mailbrain app found".into()));
         assert!(!starter.start());
+    }
+
+    #[test]
+    fn the_app_starts_in_its_own_folder_else_in_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("OSULZER Mailbrain").join(SIBLING);
+        assert_eq!(launch_dir(&app), Some(tmp.path().join("OSULZER Mailbrain")));
+        // A bare name has no folder: home (never the client's working directory).
+        assert_eq!(launch_dir(Path::new(SIBLING)), dirs::home_dir());
     }
 
     #[test]
