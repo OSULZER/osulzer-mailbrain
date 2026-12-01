@@ -1,0 +1,17 @@
+# GreenMail test server for the ignored integration tests (crates/core/tests/greenmail.rs).
+#   docker compose -f docker-compose.test.yml up -d
+#   cargo test -p mailbrain-core --test greenmail -- --ignored --test-threads=1
+#   docker compose -f docker-compose.test.yml down
+# Host ports default to 3143/3025; if taken, set MAILBRAIN_TEST_IMAP_PORT / MAILBRAIN_TEST_SMTP_PORT
+# (the tests read the same variables).
+services:
+  greenmail:
+    image: greenmail/standalone:2.1.15
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=test:secret@example.com
+    ports:
+      - "127.0.0.1:${MAILBRAIN_TEST_IMAP_PORT:-3143}:3143"
+      - "127.0.0.1:${MAILBRAIN_TEST_SMTP_PORT:-3025}:3025"

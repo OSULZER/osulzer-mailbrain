@@ -1,0 +1,22 @@
+[package]
+name = "mailbrain-backends"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mailbrain-core = { path = "../core" }
+fastembed = { version = "7.7", default-features = false, features = ["onnx", "ort-download-binaries-rustls-tls", "hf-hub-rustls-tls"] }
+lancedb = "0.41"
+# same version lancedb pins; only to classify its errors (`lancedb::Error::Lance`)
+lance-core = { version = "=14.0.2", default-features = false }
+# same version lancedb pins; only for a session with own cache caps
+lance = { version = "=14.0.2", default-features = false }
+arrow-array = "58"
+arrow-schema = "58"
+futures = "0.3"
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

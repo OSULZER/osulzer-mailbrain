@@ -1,0 +1,4 @@
+# protoc for the lance crates' build scripts (installed by scripts/setup-protoc.ps1).
+[env]
+PROTOC = { value = 'tools/protoc/bin/protoc.exe', relative = true }
+PROTOC_INCLUDE = { value = 'tools/protoc/include', relative = true }

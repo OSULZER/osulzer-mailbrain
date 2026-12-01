@@ -1,0 +1,182 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux packages
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check that the tag matches the app version
+        if: matrix.os == 'ubuntu-22.04'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/check-version.mjs "$TAG"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm test:scripts
+      # The frontend build must run before cargo: tauri::generate_context! needs dist/.
+      - run: pnpm build
+      - run: cargo clippy --workspace -- -D warnings
+      - run: cargo test --workspace
+
+  create-release:
+    name: Create draft release
+    needs: check
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.create.outputs.id }}
+    steps:
+      # Created once here so the parallel build legs only upload into it.
+      - name: Create the draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          BODY: |
+            These builds are not code-signed: on Windows click "More info" then "Run anyway" in SmartScreen; on macOS right-click the app and choose Open, or use System Settings > Privacy & Security > Open Anyway. The macOS and Linux builds are untested.
+
+            Diese Builds sind nicht codesigniert: unter Windows in SmartScreen "Weitere Informationen" und dann "Trotzdem ausführen" wählen; unter macOS per Rechtsklick auf die App "Öffnen" wählen oder in Systemeinstellungen > Datenschutz & Sicherheit "Trotzdem öffnen". Die macOS- und Linux-Builds sind ungetestet.
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/releases" \
+            -f tag_name="$TAG" -f name="Mailbrain $TAG" -f body="$BODY" \
+            -F draft=true -F prerelease=false --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: [check, create-release]
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows
+            os: windows-latest
+            triple: x86_64-pc-windows-msvc
+            tauri_args: '--bundles nsis'
+          - label: macos-arm64
+            os: macos-latest
+            triple: aarch64-apple-darwin
+            tauri_args: '--target aarch64-apple-darwin --bundles dmg,app'
+          - label: macos-x64
+            os: macos-latest
+            triple: x86_64-apple-darwin
+            tauri_args: '--target x86_64-apple-darwin --bundles dmg,app'
+          - label: linux
+            os: ubuntu-22.04
+            triple: x86_64-unknown-linux-gnu
+            tauri_args: '--bundles appimage,deb'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux packages
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.triple }}
+
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build the MCP sidecar
+        env:
+          TRIPLE: ${{ matrix.triple }}
+        run: node scripts/build-sidecar.mjs "$TRIPLE"
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.id }}
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --config src-tauri/tauri.release.conf.json ${{ matrix.tauri_args }}
+
+  verify:
+    name: Verify latest.json
+    needs: [create-release, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write # drafts are only visible with write access
+    steps:
+      - name: Check that latest.json covers all platforms
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+        run: |
+          asset=$(gh api "repos/${{ github.repository }}/releases/$RELEASE_ID" \
+            --jq '.assets[] | select(.name == "latest.json") | .id')
+          test -n "$asset" || { echo "latest.json missing from release"; exit 1; }
+          gh api -H "Accept: application/octet-stream" \
+            "repos/${{ github.repository }}/releases/assets/$asset" > latest.json
+          node -e '
+            const p = JSON.parse(require("fs").readFileSync("latest.json", "utf8")).platforms || {};
+            const want = ["windows-x86_64", "darwin-aarch64", "darwin-x86_64", "linux-x86_64"];
+            const missing = want.filter((k) => !p[k]);
+            if (missing.length) { console.error("latest.json lacks: " + missing.join(", ")); process.exit(1); }
+            console.log("latest.json ok: " + Object.keys(p).join(", "));
+          '

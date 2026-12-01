@@ -1,0 +1,54 @@
+[package]
+name = "mailbrain-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+async-trait = "0.1"
+# Pinned: the XLSX size guard in attachments/extract.rs mirrors `xml_reader`, `next_cell`,
+# `read_value` and `read_string_with_bufs` of this version; re-check them before changing it.
+calamine = "=0.38.0"
+cfb = "0.14"
+getrandom = "0.3"
+encoding_rs = "0.8"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+html2text = "0.17"
+idna = "1"
+keyring = "4.2"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "rustls-platform-verifier"] }
+lopdf = "0.42"
+mail-parser = "0.11.9"
+pdf-extract = "0.12"
+quick-xml = "0.42"
+rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite_migration = "2.7"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sys-locale = "0.3"
+sha2 = "0.11.1"
+regex = "1"
+# JSON + rustls on the ring provider (rustls-no-provider; the default `rustls` feature would pull aws-lc-rs).
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+thiserror = "2"
+time = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-util = "0.7"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+# Already in the dependency tree; only for the free-space check before a backup.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[features]
+# Test fakes (FakeProvider, MemoryStore) for other crates' tests.
+testing = ["tokio/io-util"]
+
+[dev-dependencies]
+# Enables the test fakes (FakeProvider, MemoryStore) for the integration tests.
+mailbrain-core = { path = ".", features = ["testing"] }
+tempfile = "3"
+tokio = { version = "1", features = ["test-util", "io-util"] }
