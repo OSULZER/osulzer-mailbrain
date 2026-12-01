@@ -163,6 +163,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Build the MCP sidecar
+        shell: bash
         env:
           TRIPLE: ${{ matrix.triple }}
         run: node scripts/build-sidecar.mjs "$TRIPLE"
