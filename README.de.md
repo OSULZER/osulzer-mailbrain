@@ -1,0 +1,208 @@
+# OSULZER Mailbrain
+
+![OSULZER Mailbrain: deine Mails, bereit für KI-Agents](docs/images/hero.png)
+
+[English](README.md) | Deutsch
+
+Mailbrain holt deine Mails per IMAP in eine lokale Datenbank und macht jedes Postfach und jeden Anhang
+durchsuchbar, nach Stichwort und nach Bedeutung. Claude Code, Claude Desktop und andere KI-Agents
+verbinden sich über MCP und können suchen, lesen, Entwürfe schreiben, senden, verschieben oder
+weiterleiten, aber nur so weit, wie du es erlaubst. Jeder Schritt steht in einem Aktivitätsprotokoll,
+aus dem du ihn rückgängig machen kannst.
+
+Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, macOS und Linux.
+
+## Funktionen
+
+- **Suche über alle Konten und Anhänge:** Volltext- und semantische Suche (lokales
+  Embedding-Modell), Text aus PDF, Word, Excel, PowerPoint und Textdateien, neueste Mails zuerst
+- **MCP-Server für Agents:** 22 Werkzeuge, um Mails, Unterhaltungen und Anhänge zu suchen, aufzulisten
+  und zu lesen, Entwürfe und Antworten anzulegen, zu senden, mit Anhängen weiterzuleiten, zu
+  verschieben, zu archivieren, in den Papierkorb zu legen, zu markieren und als bearbeitet zu vermerken
+- **Rechte-Stufen je Konto** (nur lesen, Entwürfe, voll) und eine Liste **erlaubter Empfänger**:
+  An andere senden Agents nie
+- **Aktivitätsprotokoll** mit dem Namen des Agents bei jedem Aufruf; Verschieben, Archivieren,
+  Papierkorb und Markierungen lassen sich 7 Tage lang rückgängig machen
+- **Schreibstil:** je Konto eine formelle und eine persönliche Schreibanleitung aus deinen gesendeten
+  Mails, damit Agents wie du schreiben
+- **Anweisungen für Agents**, allgemein und je Konto, die jeder Agent zu Beginn liest
+- Mehrere Signaturen je Konto, Übernahme aus Thunderbird und dem klassischen Outlook (Windows)
+- Mehrere Konten, Gmail-Vorgabe, Start beim Anmelden (im Infobereich), automatische Updates von GitHub
+  (signiert), Oberfläche auf Deutsch und Englisch
+
+<img src="docs/images/screenshot-activity.png" width="800" alt="Status zweier Konten und das Aktivitätsprotokoll mit den Aufrufen eines Agents">
+
+## Installation
+
+Die Datei für dein System gibt es beim [neuesten Release](https://github.com/OSULZER/osulzer-mailbrain/releases/latest).
+Die Builds sind noch nicht codesigniert.
+
+### Windows
+
+1. `…_x64-setup.exe` herunterladen und starten.
+2. Windows SmartScreen kann warnen, dass die App unbekannt ist: **Weitere Informationen** →
+   **Trotzdem ausführen**.
+3. Das Setup installiert Mailbrain für deinen Benutzer, zusammen mit der stdio-Brücke für Agents.
+   Mailbrain startet beim Anmelden und läuft beim Schließen des Fensters im Infobereich weiter.
+
+### macOS
+
+1. `…_aarch64.dmg` (Apple Silicon) oder `…_x64.dmg` (Intel) herunterladen, öffnen und Mailbrain nach
+   **Programme** ziehen.
+2. Die App ist nicht von Apple notarisiert. Beim ersten Start blockiert macOS sie: in
+   **Systemeinstellungen → Datenschutz & Sicherheit** bei der Meldung zu Mailbrain auf
+   **Dennoch öffnen** klicken.
+
+### Linux
+
+1. `…_amd64.AppImage` herunterladen (dann `chmod +x` und starten) oder `…_amd64.deb`
+   (`sudo apt install ./…_amd64.deb`).
+2. Passwörter und Schlüssel liegen im Schlüsselbund des Systems; dafür braucht es einen Secret Service
+   (GNOME Keyring oder KWallet).
+
+Das AppImage aktualisiert sich selbst; beim `.deb` verweist Mailbrain stattdessen auf die Downloadseite.
+
+## Erste Schritte
+
+1. **Konto verbinden:** E-Mail-Adresse, IMAP-Server und Passwort (Gmail: als Anbieter **Gmail** wählen
+   und ein App-Passwort verwenden). IMAP braucht TLS auf Port 993, der Versand SMTP mit TLS oder
+   STARTTLS. Das Passwort kommt in den Schlüsselbund des Betriebssystems, nicht in die Datenbank.
+2. Beim ersten Start lädt Mailbrain einmalig sein Embedding-Modell herunter (etwa 465 MB).
+3. Mailbrain ruft im Hintergrund ab und indexiert, neueste Mails zuerst; die Suche funktioniert schon
+   währenddessen. Bei großen Postfächern kann der erste Durchlauf Stunden dauern. Neue Mails werden
+   alle 2 Minuten abgerufen. Wie viele Rechenkerne die semantische Suche nutzt, stellst du auf der
+   Startseite unter **Status** ein.
+
+Weitere Konten: **Einstellungen → Konten verwalten → Konto hinzufügen**.
+
+## Agents verbinden
+
+Auf der Startseite unter **Agents** einen Namen eingeben und **Agent hinzufügen** klicken. Mailbrain
+zeigt den Zugangsschlüssel einmal an, zusammen mit der fertigen Einrichtung zum Kopieren. Jeder Agent
+bekommt einen eigenen Schlüssel, den du dort jederzeit entziehen kannst.
+
+<img src="docs/images/screenshot-agents.png" width="800" alt="Bereich Agents mit neuem Schlüssel, dem Befehl für Claude Code und dem JSON für andere Clients">
+
+**Empfohlen: die stdio-Brücke** `mailbrain-mcp-stdio`, die mit der App installiert wird. Sie übersteht
+Neustarts und startet Mailbrain, wenn es nicht läuft. Claude Code (die App zeigt den vollen Pfad):
+
+```sh
+claude mcp add mailbrain --env MAILBRAIN_TOKEN=<schlüssel> -- "<pfad zu mailbrain-mcp-stdio>"
+```
+
+Andere Clients (Claude Desktop, Cursor …), unter **Andere Clients (stdio)**:
+
+```json
+{
+  "mcpServers": {
+    "mailbrain": {
+      "command": "<pfad zu mailbrain-mcp-stdio>",
+      "env": { "MAILBRAIN_TOKEN": "<schlüssel>" }
+    }
+  }
+}
+```
+
+**Alternative über HTTP** (die App muss laufen):
+
+```sh
+claude mcp add --transport http mailbrain http://127.0.0.1:47600/mcp --header "Authorization: Bearer <schlüssel>"
+```
+
+Ein guter erster Auftrag an den Agent: `get_instructions` aufrufen, dann `list_emails` mit
+`unprocessed_only` abarbeiten und jede Mail mit `mark_processed` abschließen. Vor dem ersten
+automatischen Durchlauf **Bisherige Mails als bearbeitet markieren** wählen (**Einstellungen**,
+Kontoseite **Bearbeitet-Markierung**), damit der Agent nicht den ganzen Posteingang abarbeitet.
+
+## Rechte-Stufen und erlaubte Empfänger
+
+Einstellbar je Konto unter **Einstellungen → Rechte & Empfänger**. Neue Konten starten auf Stufe 1;
+eine höhere Stufe muss man bestätigen. Die Stufe wird bei jedem Aufruf geprüft.
+
+| Stufe | Agents dürfen |
+|---|---|
+| 1 Nur lesen | Mails, Unterhaltungen und Anhangstext suchen und lesen, Anweisungen und Stilproben lesen, Mails als bearbeitet markieren |
+| 2 Entwürfe anlegen | zusätzlich Entwürfe und Antwortentwürfe anlegen, Anhänge in einen Ordner speichern, Schreibanleitungen speichern |
+| 3 Voll: senden, verschieben, markieren, Papierkorb | zusätzlich senden, weiterleiten, verschieben, archivieren, in den Papierkorb legen, gelesen und markiert setzen |
+
+`send_email` und `forward_email` senden nur, wenn jeder Empfänger (An, Cc, Bcc) auf der Liste
+**Erlaubte Empfänger** des Kontos steht: volle Adressen oder ganze Domains (`@example.com`). Sonst wird
+nichts gesendet; die Mail wird als Entwurf gespeichert, und die Antwort nennt die gesperrten Adressen.
+Agents können die Liste nicht ändern. Endgültig gelöscht wird nie etwas; der Papierkorb ist ein
+Verschieben in einen Ordner.
+
+## Schreibstil
+
+Unter **Einstellungen → Schreibstil** (je Konto) erstellt Mailbrain aus dem Gesendet-Ordner zwei
+Anleitungen, **Formell** und **Persönlich**, die Agents mit `get_instructions` bekommen. Erzeugt werden
+sie entweder über einen **Sprachmodell-Endpunkt** (**Einstellungen → Sprachmodell**: jeder
+OpenAI-kompatible Dienst, auch lokale wie LM Studio oder Ollama) oder über deinen **Verbundenen
+Agenten**. Du kannst sie bearbeiten und neu erzeugen.
+
+<img src="docs/images/screenshot-writing-style.png" width="800" alt="Einstellungen zum Schreibstil mit einer formellen Anleitung aus gesendeten Mails">
+
+## Datenschutz
+
+- Deine Mails bleiben auf deinem Rechner: Datenbank, Suchindex und Vektoren liegen im Datenordner der
+  App (unter Windows `%APPDATA%\at.osulzer.mailbrain`). Passwörter und API-Schlüssel liegen im
+  Schlüsselbund des Systems.
+- Das Embedding-Modell läuft lokal. Ins Internet geht neben deinen Mailservern und der Update-Prüfung
+  bei GitHub nur der Download des Modells (Hugging Face).
+- Mailtext verlässt deinen Rechner nur in zwei Fällen: Beim Erzeugen eines Schreibstils gehen Auszüge
+  der gesendeten Mails an den Sprachmodell-Endpunkt, den du einträgst (ein lokales LM Studio oder Ollama
+  behält sie auf deinem Rechner; liegt der Dienst nicht in deinem Netz, warnt die Seite), und ein
+  Agent, den du verbindest, bekommt, was er liest.
+- Der MCP-Server lauscht nur auf `127.0.0.1` und weist jede Anfrage ohne gültigen Zugangsschlüssel ab.
+
+## Systemvoraussetzungen
+
+- Windows (x64), macOS (Apple Silicon oder Intel), Linux x86_64 mit glibc 2.39 oder neuer (etwa
+  Ubuntu 24.04, Debian 13)
+- Speicherplatz: das Embedding-Modell 465 MB, dazu je 10.000 Mails etwa 200 MB Datenbank und etwa 70 MB
+  Vektorindex (gemessen mit 107.000 Mails und 60.000 Anhängen: 2,2 GB Datenbank, 718 MB Vektoren). Vor
+  einer Umstellung der Datenbank legt Mailbrain eine Sicherungskopie daneben ab; ältere Sicherungen
+  kann man löschen.
+- Arbeitsspeicher: beim Indexieren meist einige hundert MB, im Leerlauf weniger.
+- IMAP mit implizitem TLS (Port 993); SMTP mit TLS oder STARTTLS. Noch kein IMAP IDLE.
+- Die Übernahme von Signaturen aus Thunderbird und Outlook gibt es nur unter Windows.
+
+## Updates
+
+Mailbrain fragt einmal am Tag bei GitHub nach (**Einstellungen → Updates**, **Automatisch nach Updates
+suchen**) und installiert ein Update nur mit gültiger Signatur.
+
+## Selbst bauen
+
+Voraussetzungen: Rust 1.96, Node.js und pnpm 11, die [Tauri-Voraussetzungen](https://tauri.app/start/prerequisites/)
+für dein System und `protoc` (unter Windows: `powershell -File scripts/setup-protoc.ps1`).
+
+```sh
+pnpm install
+pnpm tauri dev                       # Entwicklungs-Build
+pnpm build && pnpm test              # Oberfläche bauen und testen
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+Die Integrationstests gegen einen GreenMail-Server brauchen Docker:
+
+```sh
+docker compose -f docker-compose.test.yml up -d
+cargo test -p mailbrain-core --test greenmail -- --ignored --test-threads=1
+docker compose -f docker-compose.test.yml down
+```
+
+Die Installationspakete mit der stdio-Brücke baut GitHub Actions, siehe
+[.github/workflows/release.yml](.github/workflows/release.yml).
+
+## Lizenz
+
+Apache-2.0 mit der „Commons Clause“: Nutzung, auch gewerblich, Änderung und Weitergabe sind erlaubt;
+Mailbrain selbst oder eine Dienstleistung, die im Wesentlichen daraus besteht, zu verkaufen, ist nicht
+erlaubt. Der Name „OSULZER“ und das OSULZER-Logo sind nicht mitlizenziert und dürfen für geänderte
+Fassungen nicht verwendet werden. Details in [LICENSE](LICENSE) und [NOTICE](NOTICE). Die Lizenzen der
+Fremdbibliotheken stehen in `THIRD-PARTY-LICENSES.html` bei jedem Release.
+
+---
+
+Entwickelt von [OSULZER](https://www.osulzer.at).
