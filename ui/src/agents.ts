@@ -182,7 +182,8 @@ export function mountAgents(panel: HTMLElement): () => void {
       el('p', 'note', t('agents.token_once')),
       row,
       status,
-      el('p', 'muted', t('agents.stdio_recommended')),
+      // The hint describes the bridge command, which is shown only with an installed bridge.
+      ...(stdioPath !== null ? [el('p', 'muted', t('agents.stdio_recommended'))] : []),
       snippet('Claude Code', claudeCodeCommand(url, token, stdioPath), t('agents.copy_command'), status),
       snippet(t('agents.other_clients'), stdioConfig(token, stdioPath), t('agents.copy_json'), status),
     );

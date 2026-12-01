@@ -143,7 +143,8 @@ test('with the installed bridge the Claude Code command uses it instead of HTTP'
   expect(snippets.some((s) => s!.includes('--transport http'))).toBe(false);
 });
 
-test('the stdio bridge is recommended in both languages', async () => {
+test('the stdio bridge is recommended in both languages when it is installed', async () => {
+  vi.mocked(api.getIndexStatus).mockResolvedValue(overview({ stdio_path: '/opt/mailbrain/mailbrain-mcp-stdio' }));
   const { root } = await open();
   await create(root);
   expect(root.textContent).toContain('Empfohlen: Die stdio-Brücke übersteht Neustarts und startet Mailbrain bei Bedarf.');
@@ -153,6 +154,16 @@ test('the stdio bridge is recommended in both languages', async () => {
   expect(second.root.textContent).toContain(
     'Recommended: the stdio bridge survives restarts and starts Mailbrain when needed.',
   );
+});
+
+test('without the installed bridge (dev) there is no stdio recommendation', async () => {
+  const { root } = await open();
+  await create(root);
+  expect(root.textContent).not.toContain('Empfohlen: Die stdio-Brücke');
+  setLanguage('en');
+  const second = await open();
+  await create(second.root);
+  expect(second.root.textContent).not.toContain('Recommended: the stdio bridge');
 });
 
 test('the token is never written to browser storage', async () => {
