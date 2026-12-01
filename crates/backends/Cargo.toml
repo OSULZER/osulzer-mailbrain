@@ -2,6 +2,7 @@
 name = "mailbrain-backends"
 version = "0.1.0"
 edition = "2021"
+license-file = "../../LICENSE"
 
 [dependencies]
 mailbrain-core = { path = "../core" }
