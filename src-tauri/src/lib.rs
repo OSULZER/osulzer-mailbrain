@@ -323,7 +323,7 @@ fn clear_startup_error(data_dir: &Path) {
 fn show_startup_error(message: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (text, title) = (wide(message), wide("Mailbrain"));
+    let (text, title) = (wide(message), wide("OSULZER Mailbrain"));
     // SAFETY: both strings are NUL-terminated UTF-16 buffers that outlive the call.
     unsafe {
         MessageBoxW(

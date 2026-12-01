@@ -214,7 +214,7 @@ export const en: Record<Key, string> = {
   'msg.open_failed': 'Could not open the page.',
   'frame.settings': 'Settings',
   'frame.back': '← Back',
-  'frame.settings_title': 'Mailbrain · Settings',
+  'frame.settings_title': 'OSULZER Mailbrain · Settings',
   'frame.status_failed': 'The status could not be loaded.',
   'common.cancel': 'Cancel',
   'home.status': 'Status',

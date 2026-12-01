@@ -127,7 +127,7 @@ test('with an account the app shows the start page with all three regions and a 
   const view = createView(app);
   view.show([account]);
   await settle();
-  expect(app.querySelector('header.app-header h1')!.textContent).toBe('Mailbrain');
+  expect(app.querySelector('header.app-header h1')!.textContent).toBe('OSULZER Mailbrain');
   expect(app.querySelector('[role="tab"]')).toBeNull();
   expect(app.querySelector('section.home-status')).not.toBeNull();
   expect(app.querySelector('section.home-agents')).not.toBeNull();

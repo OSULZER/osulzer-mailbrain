@@ -212,7 +212,7 @@ export const de = {
   'msg.open_failed': 'Die Seite konnte nicht geöffnet werden.',
   'frame.settings': 'Einstellungen',
   'frame.back': '← Zurück',
-  'frame.settings_title': 'Mailbrain · Einstellungen',
+  'frame.settings_title': 'OSULZER Mailbrain · Einstellungen',
   'frame.status_failed': 'Der Status konnte nicht geladen werden.',
   'common.cancel': 'Abbrechen',
   'home.status': 'Status',

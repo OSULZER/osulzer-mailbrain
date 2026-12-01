@@ -37,20 +37,20 @@ test('open and close settings switch the view and dispose each mount once', () =
   const view = createView(app);
   view.show([account]);
   expect(app.querySelector('#home')).not.toBeNull();
-  expect(app.querySelector('h1')!.textContent).toBe('Mailbrain');
+  expect(app.querySelector('h1')!.textContent).toBe('OSULZER Mailbrain');
 
   click(app, '#open-settings');
   expect(homeDispose).toHaveBeenCalledTimes(1);
   expect(app.querySelector('#home')).toBeNull();
   expect(app.querySelector('#settings')).not.toBeNull();
-  expect(app.querySelector('h1')!.textContent).toBe('Mailbrain · Einstellungen');
+  expect(app.querySelector('h1')!.textContent).toBe('OSULZER Mailbrain · Einstellungen');
   expect(app.querySelector('#close-settings')!.textContent).toBe('← Zurück');
   expect(app.querySelector('#open-settings')).toBeNull();
 
   click(app, '#close-settings');
   expect(settingsDispose).toHaveBeenCalledTimes(1);
   expect(app.querySelector('#home')).not.toBeNull();
-  expect(app.querySelector('h1')!.textContent).toBe('Mailbrain');
+  expect(app.querySelector('h1')!.textContent).toBe('OSULZER Mailbrain');
   expect(homeDispose).toHaveBeenCalledTimes(1);
 });
 
