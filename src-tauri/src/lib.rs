@@ -340,8 +340,8 @@ fn show_startup_error(message: &str) {
     eprintln!("{message}");
 }
 
-/// Opens the database (backup and migration included). On failure the German message is
-/// written to `letzter-startfehler.txt` and returned; on success that file is removed.
+/// Opens the database (backup and migration included). On failure the message, in the
+/// system language, is written to `letzter-startfehler.txt` and returned; on success that file is removed.
 fn try_open_database(data_dir: &Path, path: &Path) -> Result<Db, String> {
     match Db::open(path) {
         Ok(db) => {
@@ -718,9 +718,11 @@ mod tests {
         let message = super::try_open_database(tmp.path(), &blocked)
             .err()
             .unwrap();
+        // The text follows the system language, so take its frame from the same function.
+        let frame = super::startup_db_error(super::system_lang(), "\u{0}");
+        let (head, tail) = frame.split_once('\u{0}').unwrap();
         assert!(
-            message.starts_with("Mailbrain konnte die Datenbank nicht öffnen: ")
-                && message.ends_with(". Die Datenbank wurde nicht verändert."),
+            message.starts_with(head) && message.ends_with(tail) && message.len() > frame.len(),
             "{message}"
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), message);
