@@ -339,6 +339,7 @@ export const de = {
   'agents.copy_command': 'Befehl kopieren',
   'agents.other_clients': 'Andere Clients (stdio)',
   'agents.copy_json': 'JSON kopieren',
+  'agents.stdio_recommended': 'Empfohlen: Die stdio-Brücke übersteht Neustarts und startet Mailbrain bei Bedarf.',
   'activity.filter_all': 'Alle',
   'activity.kind_read': 'Lesend',
   'activity.kind_write': 'Schreibend',

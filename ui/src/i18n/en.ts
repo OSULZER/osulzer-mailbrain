@@ -341,6 +341,7 @@ export const en: Record<Key, string> = {
   'agents.copy_command': 'Copy command',
   'agents.other_clients': 'Other clients (stdio)',
   'agents.copy_json': 'Copy JSON',
+  'agents.stdio_recommended': 'Recommended: the stdio bridge survives restarts and starts Mailbrain when needed.',
   'activity.filter_all': 'All',
   'activity.kind_read': 'Read',
   'activity.kind_write': 'Write',

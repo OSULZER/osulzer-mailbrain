@@ -26,6 +26,11 @@ use rmcp::{ErrorData, RoleClient, RoleServer, ServerHandler, ServiceExt};
 use tokio::sync::Mutex;
 use url::{Host, Url};
 
+#[path = "stdio/launch.rs"]
+mod launch;
+
+use launch::Starter;
+
 const NOT_RUNNING: &str = "Mailbrain is not running. Start the Mailbrain app and try again.";
 const BRIDGE_FAILED: &str = "Mailbrain bridge could not start.";
 const REJECTED: &str =
@@ -143,6 +148,8 @@ struct Bridge {
     http: reqwest::Client,
     /// The session with the app; opened on the first request, replaced after it broke.
     upstream: Mutex<Option<Upstream>>,
+    /// Starts the app when no connection to it can be made.
+    starter: Starter,
 }
 
 impl Bridge {
@@ -159,6 +166,7 @@ impl Bridge {
             token,
             http,
             upstream: Mutex::new(None),
+            starter: Starter::app(),
         })
     }
 
@@ -232,7 +240,31 @@ impl Bridge {
 
     /// One plain request before a session is opened: tells an app that is not there from
     /// one that rejects the key (the app's `401` carries no challenge rmcp would classify).
+    /// When no connection can be made, the app is started (see [`Starter`]) and asked again
+    /// every `interval` until it answers or `wait` has passed.
     async fn probe(&self) -> Result<(), Failure> {
+        let first = match self.ask().await {
+            Err(Probe::Unreachable(cause)) => cause,
+            other => return Probe::outcome(other),
+        };
+        if !self.starter.start() {
+            return Err(report(Failure::NotRunning, &first));
+        }
+        let deadline = tokio::time::Instant::now() + self.starter.wait;
+        loop {
+            tokio::time::sleep(self.starter.interval).await;
+            match self.ask().await {
+                Err(Probe::Unreachable(cause)) if tokio::time::Instant::now() >= deadline => {
+                    return Err(report(Failure::NotRunning, &cause));
+                }
+                Err(Probe::Unreachable(_)) => {}
+                other => return Probe::outcome(other),
+            }
+        }
+    }
+
+    /// The plain request of `probe`, once.
+    async fn ask(&self) -> Result<(), Probe> {
         let sent = self
             .http
             .post(self.url.clone())
@@ -246,11 +278,32 @@ impl Bridge {
             .send()
             .await;
         match sent {
-            Err(e) => Err(report(Failure::NotRunning, &e.to_string())),
-            Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED => {
-                Err(report(Failure::Rejected, "HTTP 401"))
-            }
+            Err(e) if e.is_connect() || e.is_timeout() => Err(Probe::Unreachable(e.to_string())),
+            Err(e) => Err(Probe::Failed(e.to_string())),
+            Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED => Err(Probe::Rejected),
             Ok(_) => Ok(()),
+        }
+    }
+}
+
+/// Why the plain request of `probe` failed.
+enum Probe {
+    /// No connection could be made (refused or timed out): the app may not be running.
+    Unreachable(String),
+    /// Another error of the request; the app is not started for it.
+    Failed(String),
+    /// The app answered `401`.
+    Rejected,
+}
+
+impl Probe {
+    fn outcome(answer: Result<(), Probe>) -> Result<(), Failure> {
+        match answer {
+            Ok(()) => Ok(()),
+            Err(Probe::Unreachable(cause) | Probe::Failed(cause)) => {
+                Err(report(Failure::NotRunning, &cause))
+            }
+            Err(Probe::Rejected) => Err(report(Failure::Rejected, "HTTP 401")),
         }
     }
 }
@@ -405,7 +458,8 @@ mod tests {
 
     impl ServerHandler for Idle {}
 
-    async fn bridge_to_idle_server() -> Bridge {
+    /// Serves the idle MCP server on `listener` in the background.
+    fn serve_idle(listener: tokio::net::TcpListener) {
         use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
         use rmcp::transport::streamable_http_server::{
             StreamableHttpServerConfig, StreamableHttpService,
@@ -416,10 +470,111 @@ mod tests {
             StreamableHttpServerConfig::default(),
         );
         let router = axum::Router::new().nest_service(PATH, service);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = loopback_url(&format!("http://{}{PATH}", listener.local_addr().unwrap()));
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Bridge::with_client(url.unwrap(), "t".into(), http_client()).unwrap()
+    }
+
+    fn bridge_to(addr: std::net::SocketAddr) -> Bridge {
+        let url = loopback_url(&format!("http://{addr}{PATH}")).unwrap();
+        Bridge::with_client(url, "t".into(), http_client()).unwrap()
+    }
+
+    async fn bridge_to_idle_server() -> Bridge {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bridge = bridge_to(listener.local_addr().unwrap());
+        serve_idle(listener);
+        bridge
+    }
+
+    /// An address nothing listens on (for now).
+    fn free_address() -> std::net::SocketAddr {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    }
+
+    type Calls = std::sync::Arc<std::sync::atomic::AtomicUsize>;
+
+    /// A starter with test timings whose launches are counted and then run `launch`.
+    fn counting_starter(
+        wait: Duration,
+        launch: impl Fn() -> Result<(), String> + Send + Sync + 'static,
+    ) -> (Starter, Calls) {
+        let calls = Calls::default();
+        let counted = calls.clone();
+        let mut starter = Starter::new(move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            launch()
+        });
+        starter.wait = wait;
+        starter.interval = Duration::from_millis(20);
+        (starter, calls)
+    }
+
+    fn count(calls: &Calls) -> usize {
+        calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn a_rejected_key_never_starts_the_app() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut bridge = bridge_to(listener.local_addr().unwrap());
+        let router = axum::Router::new().route(
+            PATH,
+            axum::routing::post(|| async { http::StatusCode::UNAUTHORIZED }),
+        );
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let (starter, calls) = counting_starter(Duration::from_secs(5), || Ok(()));
+        bridge.starter = starter;
+        let outcome = bridge.forward(true, |_| async { Ok(()) }).await;
+        assert!(matches!(outcome, Err(Failure::Rejected)));
+        assert_eq!(count(&calls), 0);
+    }
+
+    #[tokio::test]
+    async fn the_first_request_succeeds_when_the_started_app_comes_up() {
+        let addr = free_address();
+        let mut bridge = bridge_to(addr);
+        let (starter, calls) = counting_starter(Duration::from_secs(10), move || {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                serve_idle(tokio::net::TcpListener::bind(addr).await.unwrap());
+            });
+            Ok(())
+        });
+        bridge.starter = starter;
+        assert!(bridge.forward(true, |_| async { Ok(()) }).await.is_ok());
+        assert!(bridge.forward(true, |_| async { Ok(()) }).await.is_ok());
+        assert_eq!(count(&calls), 1);
+    }
+
+    #[tokio::test]
+    async fn an_app_that_does_not_come_up_is_not_running_after_the_wait() {
+        let mut bridge = bridge_to(free_address());
+        let wait = Duration::from_millis(200);
+        let (starter, calls) = counting_starter(wait, || Ok(()));
+        bridge.starter = starter;
+        let started = std::time::Instant::now();
+        let outcome = bridge.forward(true, |_| async { Ok(()) }).await;
+        assert!(started.elapsed() >= wait);
+        assert!(matches!(outcome, Err(Failure::NotRunning)));
+        assert_eq!(Failure::NotRunning.sentence(), NOT_RUNNING);
+        // The next request within the minute does not start it again. (No timing check: a
+        // refused connect alone takes about 2 s on Windows.)
+        let outcome = bridge.forward(true, |_| async { Ok(()) }).await;
+        assert!(matches!(outcome, Err(Failure::NotRunning)));
+        assert_eq!(count(&calls), 1);
+    }
+
+    #[tokio::test]
+    async fn nothing_to_start_is_not_running_at_once() {
+        let mut bridge = bridge_to(free_address());
+        let wait = Duration::from_secs(5);
+        let (starter, calls) = counting_starter(wait, || Err("no Mailbrain app found".into()));
+        bridge.starter = starter;
+        let started = std::time::Instant::now();
+        let outcome = bridge.forward(true, |_| async { Ok(()) }).await;
+        assert!(matches!(outcome, Err(Failure::NotRunning)));
+        assert!(started.elapsed() < wait);
+        assert_eq!(count(&calls), 1);
     }
 
     fn transport_error(e: StreamableHttpError<reqwest::Error>) -> ServiceError {

@@ -4,7 +4,12 @@ import { button, el, errorLine, formatDateTime, setError } from './dom';
 
 const DEFAULT_URL = 'http://127.0.0.1:47600/mcp';
 
-export function claudeCodeCommand(url: string, token: string): string {
+/**
+ * The Claude Code command: through the installed stdio bridge when its path is known (it survives
+ * restarts of the app and starts it), else (dev build) straight over HTTP.
+ */
+export function claudeCodeCommand(url: string, token: string, stdioPath: string | null = null): string {
+  if (stdioPath !== null) return `claude mcp add mailbrain --env MAILBRAIN_TOKEN=${token} -- "${stdioPath}"`;
   return `claude mcp add --transport http mailbrain ${url} --header "Authorization: Bearer ${token}"`;
 }
 
@@ -177,7 +182,8 @@ export function mountAgents(panel: HTMLElement): () => void {
       el('p', 'note', t('agents.token_once')),
       row,
       status,
-      snippet('Claude Code', claudeCodeCommand(url, token), t('agents.copy_command'), status),
+      el('p', 'muted', t('agents.stdio_recommended')),
+      snippet('Claude Code', claudeCodeCommand(url, token, stdioPath), t('agents.copy_command'), status),
       snippet(t('agents.other_clients'), stdioConfig(token, stdioPath), t('agents.copy_json'), status),
     );
     tokenRoot.replaceChildren(box);

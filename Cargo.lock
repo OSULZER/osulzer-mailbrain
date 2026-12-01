@@ -5359,6 +5359,7 @@ name = "mailbrain-mcp"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "dirs 7.0.0",
  "http",
  "mailbrain-core",
  "reqwest 0.13.5",

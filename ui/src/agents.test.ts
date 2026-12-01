@@ -133,6 +133,28 @@ test('stdio config uses the installed path', async () => {
   expect(JSON.parse(json).mcpServers.mailbrain.command).toBe(path);
 });
 
+test('with the installed bridge the Claude Code command uses it instead of HTTP', async () => {
+  const path = String.raw`C:\Program Files\Mailbrain\mailbrain-mcp-stdio.exe`;
+  vi.mocked(api.getIndexStatus).mockResolvedValue(overview({ stdio_path: path }));
+  const { root } = await open();
+  await create(root);
+  const snippets = [...root.querySelectorAll('pre')].map((p) => p.textContent);
+  expect(snippets).toContain(`claude mcp add mailbrain --env MAILBRAIN_TOKEN=${TOKEN} -- "${path}"`);
+  expect(snippets.some((s) => s!.includes('--transport http'))).toBe(false);
+});
+
+test('the stdio bridge is recommended in both languages', async () => {
+  const { root } = await open();
+  await create(root);
+  expect(root.textContent).toContain('Empfohlen: Die stdio-Brücke übersteht Neustarts und startet Mailbrain bei Bedarf.');
+  setLanguage('en');
+  const second = await open();
+  await create(second.root);
+  expect(second.root.textContent).toContain(
+    'Recommended: the stdio bridge survives restarts and starts Mailbrain when needed.',
+  );
+});
+
 test('the token is never written to browser storage', async () => {
   const set = vi.spyOn(Storage.prototype, 'setItem');
   const { root } = await open();
