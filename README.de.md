@@ -47,8 +47,8 @@ Die Builds sind noch nicht codesigniert.
 
 ### macOS
 
-1. `…_aarch64.dmg` (Apple Silicon) oder `…_x64.dmg` (Intel) herunterladen, öffnen und Mailbrain nach
-   **Programme** ziehen.
+1. `…_aarch64.dmg` (Apple Silicon, macOS 13.4 oder neuer) herunterladen, öffnen und Mailbrain nach
+   **Programme** ziehen. Für Intel-Macs gibt es noch keinen Build.
 2. Die App ist nicht von Apple notarisiert. Beim ersten Start blockiert macOS sie: in
    **Systemeinstellungen → Datenschutz & Sicherheit** bei der Meldung zu Mailbrain auf
    **Dennoch öffnen** klicken.
@@ -156,7 +156,7 @@ Agenten**. Du kannst sie bearbeiten und neu erzeugen.
 
 ## Systemvoraussetzungen
 
-- Windows (x64), macOS (Apple Silicon oder Intel), Linux x86_64 mit glibc 2.39 oder neuer (etwa
+- Windows (x64), macOS 13.4 oder neuer (Apple Silicon), Linux x86_64 mit glibc 2.39 oder neuer (etwa
   Ubuntu 24.04, Debian 13)
 - Speicherplatz: das Embedding-Modell 465 MB, dazu je 10.000 Mails etwa 200 MB Datenbank und etwa 70 MB
   Vektorindex (gemessen mit 107.000 Mails und 60.000 Anhängen: 2,2 GB Datenbank, 718 MB Vektoren). Vor

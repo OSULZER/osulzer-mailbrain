@@ -110,15 +110,14 @@ jobs:
             os: macos-latest
             triple: aarch64-apple-darwin
             tauri_args: '--target aarch64-apple-darwin --bundles dmg,app'
-          - label: macos-x64
-            os: macos-latest
-            triple: x86_64-apple-darwin
-            tauri_args: '--target x86_64-apple-darwin --bundles dmg,app'
           - label: linux
             os: ubuntu-24.04
             triple: x86_64-unknown-linux-gnu
             tauri_args: '--bundles appimage,deb'
     runs-on: ${{ matrix.os }}
+    env:
+      # The prebuilt ONNX Runtime is built for macOS 13.4; linking for an older target fails.
+      MACOSX_DEPLOYMENT_TARGET: '13.4'
     steps:
       - uses: actions/checkout@v4
 
@@ -200,7 +199,7 @@ jobs:
             "repos/${{ github.repository }}/releases/assets/$asset" > latest.json
           node -e '
             const p = JSON.parse(require("fs").readFileSync("latest.json", "utf8")).platforms || {};
-            const want = ["windows-x86_64", "darwin-aarch64", "darwin-x86_64", "linux-x86_64"];
+            const want = ["windows-x86_64", "darwin-aarch64", "linux-x86_64"];
             const missing = want.filter((k) => !p[k]);
             if (missing.length) { console.error("latest.json lacks: " + missing.join(", ")); process.exit(1); }
             console.log("latest.json ok: " + Object.keys(p).join(", "));

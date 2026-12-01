@@ -2,6 +2,6 @@
   "bundle": {
     "createUpdaterArtifacts": true,
     "externalBin": ["binaries/mailbrain-mcp-stdio"],
-    "macOS": { "signingIdentity": "-" }
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.4" }
   }
 }
