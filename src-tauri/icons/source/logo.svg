@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="32" y1="32" x2="992" y2="992">
+      <stop offset="0" stop-color="#d6267a"/>
+      <stop offset="1" stop-color="#2664b4"/>
+    </linearGradient>
+    <g id="half">
+      <circle cx="318" cy="440" r="112"/>
+      <circle cx="410" cy="330" r="108"/>
+      <circle cx="322" cy="590" r="104"/>
+      <circle cx="430" cy="640" r="96"/>
+      <circle cx="430" cy="480" r="120"/>
+    </g>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#g)"/>
+  <g fill="#fff">
+    <use href="#half"/>
+    <use href="#half" transform="translate(1024 0) scale(-1 1)"/>
+    <rect x="420" y="250" width="184" height="470" rx="70"/>
+  </g>
+  <g fill="none" stroke="url(#g)" stroke-width="26" stroke-linecap="round">
+    <path d="M512 250 L512 736"/>
+    <path d="M262 452 Q330 430 362 496"/>
+    <path d="M300 590 Q370 610 410 556"/>
+    <path d="M408 290 Q440 360 392 404"/>
+    <path d="M430 690 Q420 640 470 610"/>
+    <path d="M762 452 Q694 430 662 496"/>
+    <path d="M724 590 Q654 610 614 556"/>
+    <path d="M616 290 Q584 360 632 404"/>
+    <path d="M594 690 Q604 640 554 610"/>
+  </g>
+</svg>

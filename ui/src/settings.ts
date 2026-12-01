@@ -5,6 +5,7 @@ import { createAccountsSection } from './settings/accounts';
 import { createAttachmentSettings, createInstructionsSettings, type SettingsPage } from './settings/app';
 import { createLanguageSettings } from './settings/language';
 import { createLlmSettings } from './settings/llm';
+import { createStartupSettings } from './settings/startup';
 import { createUpdateSettings } from './settings/updates';
 import { mountStyleSettings } from './settings/style';
 import {
@@ -13,9 +14,9 @@ import {
 
 export type { SettingsPageId } from './settings/page';
 
-type AppPageId = 'language' | 'updates' | 'attachments' | 'instructions' | 'llm';
+type AppPageId = 'language' | 'startup' | 'updates' | 'attachments' | 'instructions' | 'llm';
 const isAppPage = (id: SettingsPageId): id is AppPageId =>
-  id === 'language' || id === 'updates' || id === 'attachments' || id === 'instructions' || id === 'llm';
+  id === 'language' || id === 'startup' || id === 'updates' || id === 'attachments' || id === 'instructions' || id === 'llm';
 
 /** The page chosen in the settings; kept while the app runs, so it survives leaving and reopening the settings page. */
 let selectedPage: SettingsPageId = 'accounts';
@@ -85,6 +86,7 @@ export function mountSettings(
     let page = appPages.get(id);
     if (!page) {
       page = id === 'language' ? createLanguageSettings()
+        : id === 'startup' ? createStartupSettings()
         : id === 'updates' ? createUpdateSettings()
         : id === 'attachments' ? createAttachmentSettings()
         : id === 'instructions' ? createInstructionsSettings()

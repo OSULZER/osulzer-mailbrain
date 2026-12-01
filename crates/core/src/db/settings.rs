@@ -53,6 +53,18 @@ pub fn set_update_check(c: &Connection, on: bool) -> Result<()> {
     set_meta(c, UPDATE_CHECK, if on { "on" } else { "off" })
 }
 
+const AUTOSTART_INITIALIZED: &str = "autostart_initialized";
+
+/// Whether the first start of a release build already switched on the start at login (or tried
+/// to); false until set, so only that first start does it.
+pub fn get_autostart_initialized(c: &Connection) -> Result<bool> {
+    Ok(get_meta(c, AUTOSTART_INITIALIZED)?.as_deref() == Some("yes"))
+}
+
+pub fn set_autostart_initialized(c: &Connection, done: bool) -> Result<()> {
+    set_meta(c, AUTOSTART_INITIALIZED, if done { "yes" } else { "no" })
+}
+
 /// The version whose update notice the user dismissed, if any.
 pub fn get_update_dismissed(c: &Connection) -> Result<Option<String>> {
     get_meta(c, UPDATE_DISMISSED)
@@ -296,6 +308,16 @@ mod tests {
         })
         .unwrap();
         assert!(db.read(get_update_check).unwrap());
+    }
+
+    #[test]
+    fn autostart_initialized_defaults_false_and_round_trips() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(!db.read(get_autostart_initialized).unwrap());
+        db.write(|tx| set_autostart_initialized(tx, true)).unwrap();
+        assert!(db.read(get_autostart_initialized).unwrap());
+        db.write(|tx| set_autostart_initialized(tx, false)).unwrap();
+        assert!(!db.read(get_autostart_initialized).unwrap());
     }
 
     #[test]

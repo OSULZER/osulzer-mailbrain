@@ -48,7 +48,7 @@ pub fn build(app: &AppHandle, lang: Lang) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&open, &quit_item])?;
 
     let mut tray = TrayIconBuilder::new()
-        .tooltip("Mailbrain")
+        .tooltip("OSULZER Mailbrain")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

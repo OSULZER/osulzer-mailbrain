@@ -4,7 +4,7 @@ import { plural, t } from '../i18n';
 import { ACCOUNT_PAGES, type AccountPage } from './account';
 
 export type SettingsPageId =
-  | 'language' | 'updates' | 'attachments' | 'instructions' | 'llm' | 'accounts' | `account:${number}:${AccountPage['id']}`;
+  | 'language' | 'startup' | 'updates' | 'attachments' | 'instructions' | 'llm' | 'accounts' | `account:${number}:${AccountPage['id']}`;
 
 interface Entry { id: SettingsPageId; label: string; navId: string }
 interface Group { title: string; entries: Entry[] }
@@ -38,6 +38,7 @@ function groups(account: AccountStatus | null): Group[] {
       title: t('settings.group_general'),
       entries: [
         { id: 'language', label: t('lang.label'), navId: 'set-nav-language' },
+        { id: 'startup', label: t('startup.title'), navId: 'set-nav-startup' },
         { id: 'updates', label: t('updates.title'), navId: 'set-nav-updates' },
         { id: 'attachments', label: t('settings.nav_attachments'), navId: 'set-nav-attachments' },
         { id: 'instructions', label: t('settings.nav_instructions'), navId: 'set-nav-instructions' },

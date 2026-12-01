@@ -208,6 +208,7 @@ pub enum Code {
     UpdateCheckFailed,
     UpdateInstallFailed,
     OpenFailed,
+    AutostartFailed,
 }
 
 impl Code {
@@ -412,6 +413,7 @@ impl Code {
         Code::UpdateCheckFailed,
         Code::UpdateInstallFailed,
         Code::OpenFailed,
+        Code::AutostartFailed,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -615,6 +617,7 @@ impl Code {
             Code::UpdateCheckFailed => "update_check_failed",
             Code::UpdateInstallFailed => "update_install_failed",
             Code::OpenFailed => "open_failed",
+            Code::AutostartFailed => "autostart_failed",
         }
     }
 }

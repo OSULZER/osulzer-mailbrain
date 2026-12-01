@@ -89,7 +89,7 @@ jobs:
             Diese Builds sind nicht codesigniert: unter Windows in SmartScreen "Weitere Informationen" und dann "Trotzdem ausführen" wählen; unter macOS per Rechtsklick auf die App "Öffnen" wählen oder in Systemeinstellungen > Datenschutz & Sicherheit "Trotzdem öffnen". Die macOS- und Linux-Builds sind ungetestet.
         run: |
           id=$(gh api "repos/${{ github.repository }}/releases" \
-            -f tag_name="$TAG" -f name="Mailbrain $TAG" -f body="$BODY" \
+            -f tag_name="$TAG" -f name="OSULZER Mailbrain $TAG" -f body="$BODY" \
             -F draft=true -F prerelease=false --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 

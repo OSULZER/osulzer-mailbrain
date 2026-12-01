@@ -65,7 +65,7 @@ export function createView(app: HTMLElement): View {
       icon.setAttribute('aria-hidden', 'true');
       open.append(icon, t('frame.settings'));
       open.addEventListener('click', openSettings);
-      app.replaceChildren(header('Mailbrain', open), body);
+      app.replaceChildren(header('OSULZER Mailbrain', open), body);
       home = mountHome(body, latest, changed);
     } else {
       const back = button(t('frame.back'), 'header-button');
@@ -93,7 +93,7 @@ export function createView(app: HTMLElement): View {
         unmount();
         page = 'connect';
         const wrap = el('div', 'connect-page');
-        wrap.append(header('Mailbrain'), createAccountForm(() => changed()));
+        wrap.append(header('OSULZER Mailbrain'), createAccountForm(() => changed()));
         app.replaceChildren(wrap);
       }
       return;

@@ -5,7 +5,9 @@
   --text: #1c2128;
   --muted: #5b6573;
   --border: #d5dae1;
-  --accent: #2557d6;
+  --primary: #d6267a;
+  --primary-text: #ffffff;
+  --accent: #2664b4;
   --accent-text: #ffffff;
   --danger: #b3261e;
   --success: #1b6e3a;
@@ -20,7 +22,9 @@
     --text: #e6e9ee;
     --muted: #9aa4b2;
     --border: #353d48;
-    --accent: #7aa2ff;
+    --primary: #d6267a;
+    --primary-text: #ffffff;
+    --accent: #7aa8ec;
     --accent-text: #0e1420;
     --danger: #ff8a80;
     --success: #6fcf97;
@@ -113,7 +117,7 @@ button {
   padding: 8px 14px;
   cursor: pointer;
 }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
 button.danger { color: var(--danger); border-color: var(--danger); }
 button:disabled { opacity: 0.55; cursor: progress; }
 

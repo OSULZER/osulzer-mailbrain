@@ -76,7 +76,7 @@ test('choosing English saves it, translates the frame and keeps page and account
   switcher.value = '8';
   switcher.dispatchEvent(new Event('change'));
   app.querySelector<HTMLElement>('#set-nav-language')!.click();
-  expect(app.querySelector('h1')!.textContent).toBe('Mailbrain · Einstellungen');
+  expect(app.querySelector('h1')!.textContent).toBe('OSULZER Mailbrain · Einstellungen');
 
   vi.mocked(api.setUiLanguage).mockResolvedValue(info({ setting: 'en', effective: 'en' }));
   vi.mocked(api.getLanguage).mockResolvedValue(info({ setting: 'en', effective: 'en' }));
@@ -85,7 +85,7 @@ test('choosing English saves it, translates the frame and keeps page and account
   await settle();
 
   expect(api.setUiLanguage).toHaveBeenCalledWith('en');
-  expect(app.querySelector('h1')!.textContent).toBe('Mailbrain · Settings');
+  expect(app.querySelector('h1')!.textContent).toBe('OSULZER Mailbrain · Settings');
   expect(app.querySelector('#close-settings')!.textContent).toBe('← Back');
   expect(app.querySelector('#set-nav-language')!.getAttribute('aria-current')).toBe('page');
   expect(app.querySelector<HTMLSelectElement>('#set-account-select')!.value).toBe('8');
@@ -100,7 +100,7 @@ test('a failed save keeps the language and shows the error', async () => {
   languageSelect(app).value = 'en';
   languageSelect(app).dispatchEvent(new Event('change'));
   await settle();
-  expect(app.querySelector('h1')!.textContent).toBe('Mailbrain · Einstellungen');
+  expect(app.querySelector('h1')!.textContent).toBe('OSULZER Mailbrain · Einstellungen');
   expect(app.textContent).toContain('Nicht gespeichert.');
 });
 
