@@ -6,3 +6,5 @@ Licensed under the Apache License, Version 2.0, with the "Commons Clause" Licens
 
 This software bundles third-party libraries under their own licenses; the full list with license texts
 is published with every release as THIRD-PARTY-LICENSES.html.
+The app also bundles the JavaScript package @tauri-apps/api (MIT/Apache-2.0) and the ONNX Runtime library
+(MIT, Microsoft), and downloads the embedding model intfloat/multilingual-e5-small (MIT) on first start.

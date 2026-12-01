@@ -163,7 +163,7 @@ function entry(
     id, ts, client_name: 'Claude Code', tool, kind,
     account_id: m?.account_id ?? 1, message_id: messageId, params_json: '{}', ok: true, result,
     message_subject: m?.subject ?? null, message_from: m?.from?.replace(/ <.*>$/, '') ?? null,
-    undo_available: kind === 'write', undone: false, ...over,
+    undo_available: ['move_email', 'archive_email', 'delete_email', 'set_flags'].includes(tool), undone: false, ...over,
   };
 }
 

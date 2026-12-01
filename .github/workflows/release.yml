@@ -180,7 +180,7 @@ jobs:
 
   verify:
     name: Verify latest.json
-    needs: [create-release, build]
+    needs: [create-release, build, licenses]
     runs-on: ubuntu-24.04
     permissions:
       contents: write # drafts are only visible with write access
@@ -193,6 +193,8 @@ jobs:
           asset=$(gh api "repos/${{ github.repository }}/releases/$RELEASE_ID" \
             --jq '.assets[] | select(.name == "latest.json") | .id')
           test -n "$asset" || { echo "latest.json missing from release"; exit 1; }
+          lic=$(gh api "repos/${{ github.repository }}/releases/$RELEASE_ID"             --jq '.assets[] | select(.name == "THIRD-PARTY-LICENSES.html") | .id')
+          test -n "$lic" || { echo "THIRD-PARTY-LICENSES.html missing from release"; exit 1; }
           gh api -H "Accept: application/octet-stream" \
             "repos/${{ github.repository }}/releases/assets/$asset" > latest.json
           node -e '
@@ -222,7 +224,7 @@ jobs:
 
       # cargo-about only reads cargo metadata, so no protoc and no frontend build are needed.
       - name: Install cargo-about
-        run: cargo install cargo-about --locked --features cli
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
       - name: Generate the license list
         run: cargo about generate about.hbs -o THIRD-PARTY-LICENSES.html
