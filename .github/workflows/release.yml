@@ -202,3 +202,33 @@ jobs:
             if (missing.length) { console.error("latest.json lacks: " + missing.join(", ")); process.exit(1); }
             console.log("latest.json ok: " + Object.keys(p).join(", "));
           '
+
+  licenses:
+    name: Third-party licenses
+    needs: create-release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # uploads into the draft release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.96.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cargo-about
+
+      # cargo-about only reads cargo metadata, so no protoc and no frontend build are needed.
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --features cli
+
+      - name: Generate the license list
+        run: cargo about generate about.hbs -o THIRD-PARTY-LICENSES.html
+
+      - name: Upload it to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" THIRD-PARTY-LICENSES.html --clobber

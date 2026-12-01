@@ -2,6 +2,7 @@
 name = "mailbrain-mcp"
 version = "0.1.0"
 edition = "2021"
+license-file = "../../LICENSE"
 
 [[bin]]
 # stdio MCP server for clients that can only spawn a process; forwards to the app over HTTP
