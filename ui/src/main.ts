@@ -1,4 +1,5 @@
 import './style.css';
+import './wa';
 import { createView } from './view';
 import { startApp } from './start';
 import { mountDevBanner } from './dev-banner';

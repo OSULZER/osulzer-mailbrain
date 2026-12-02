@@ -11,7 +11,31 @@
   --accent-text: #ffffff;
   --danger: #b3261e;
   --success: #1b6e3a;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-body: Inter, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Web Awesome: brand ramp built on --primary (hex steps, contrast checked in style.test.ts) */
+  --wa-color-brand-05: #15040c;
+  --wa-color-brand-10: #270716;
+  --wa-color-brand-20: #510e2e;
+  --wa-color-brand-30: #89184e;
+  --wa-color-brand-40: #af1f64;
+  --wa-color-brand-50: #d6267a;
+  --wa-color-brand-60: #e05a9a;
+  --wa-color-brand-70: #e98ab7;
+  --wa-color-brand-80: #f1b5d2;
+  --wa-color-brand-90: #f8dcea;
+  --wa-color-brand-95: #fceef4;
+  /* Web Awesome: surfaces, text, type and shape follow our own tokens in light and dark */
+  --wa-color-surface-default: var(--surface);
+  --wa-color-surface-lowered: var(--bg);
+  --wa-color-surface-border: var(--border);
+  --wa-color-text-normal: var(--text);
+  --wa-color-text-quiet: var(--muted);
+  --wa-font-family-body: var(--font-body);
+  --wa-border-radius-s: 4px;
+  --wa-border-radius-m: 8px;
+  --wa-border-radius-l: 10px;
+  font-family: var(--font-body);
   line-height: 1.5;
 }
 
