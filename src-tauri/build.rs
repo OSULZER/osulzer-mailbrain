@@ -55,6 +55,7 @@ fn main() {
             "dismiss_update",
             "install_update",
             "open_release_page",
+            "get_build_info",
             "get_autostart",
             "set_autostart",
         ]),

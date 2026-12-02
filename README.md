@@ -172,7 +172,7 @@ for your system, and `protoc` (on Windows: `powershell -File scripts/setup-proto
 
 ```sh
 pnpm install
-pnpm tauri dev                       # development build
+pnpm app:dev                         # development build (own identity, keyring and port 47601)
 pnpm build && pnpm test              # UI build and tests
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

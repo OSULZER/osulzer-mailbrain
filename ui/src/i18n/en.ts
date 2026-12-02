@@ -216,6 +216,7 @@ export const en: Record<Key, string> = {
   'frame.settings': 'Settings',
   'frame.back': '← Back',
   'frame.settings_title': 'OSULZER Mailbrain · Settings',
+  'frame.dev_identity_warning': 'Dev build with the release identity — start it with pnpm app:dev',
   'frame.status_failed': 'The status could not be loaded.',
   'common.cancel': 'Cancel',
   'home.status': 'Status',

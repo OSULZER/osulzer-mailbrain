@@ -1,6 +1,7 @@
 //! Desktop shell: tray, single instance and the commands the frontend calls.
 
 mod bridge;
+mod build_info;
 mod commands;
 mod events;
 mod startup;
@@ -26,7 +27,7 @@ use mailbrain_core::index::vectors::{VectorError, VectorFilter, VectorRow, Vecto
 use mailbrain_core::secrets::{KeyringStore, SecretStore};
 use mailbrain_core::sync::supervisor::{ImapFactory, Supervisor};
 use mailbrain_core::Db;
-use mailbrain_mcp::{McpDeps, DEFAULT_PORT};
+use mailbrain_mcp::McpDeps;
 use tauri::{Manager, WindowEvent};
 
 use commands::{AppState, DataPaths, OverviewSource};
@@ -195,7 +196,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(live) = db.read(mailbrain_core::db::attachments::all_ids) {
             let _ = attachments.cache().sweep(&live);
         }
-        let mcp = commands::start_mcp(deps, DEFAULT_PORT).await;
+        let mcp = commands::start_mcp(deps, build_info::mcp_port()).await;
         (index, mcp, vectors_error, actions, attachments)
     });
 
@@ -383,6 +384,14 @@ pub fn run() {
     // reqwest has no built-in crypto provider (see `mailbrain_core::tls`).
     mailbrain_core::tls::install_ring_provider();
     let context = tauri::generate_context!();
+    // Before any secret access: the keyring entries follow the app identifier (a dev build has its own).
+    mailbrain_core::secrets::set_service(&context.config().identifier);
+    let build = build_info::build_info(cfg!(debug_assertions), &context.config().identifier);
+    if build.is_misconfigured() {
+        eprintln!(
+            "Mailbrain: debug build with the release identity; it would use the real data, keyring and port. Start it with `pnpm app:dev`."
+        );
+    }
     let data_dir = data_dir_for(&context.config().identifier);
     if let Some(dir) = &data_dir {
         let _ = std::fs::create_dir_all(dir);
@@ -472,6 +481,7 @@ pub fn run() {
             updates::dismiss_update,
             updates::install_update,
             updates::open_release_page,
+            build_info::get_build_info,
             startup::get_autostart,
             startup::set_autostart,
         ])

@@ -356,6 +356,7 @@ dialog .actions { margin-top: 16px; }
 .style-prompt { margin: 0; padding: 8px; border-radius: 6px; background: var(--bg, transparent); user-select: all; overflow-wrap: anywhere; }
 .llm-result { margin: 8px 0 0; overflow-wrap: anywhere; }
 
+.dev-banner { padding: 8px 12px; margin-bottom: 12px; border: 1px solid currentColor; border-radius: 8px; font-weight: 600; }
 .update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px; margin-bottom: 12px; border: 1px solid currentColor; border-radius: 8px; }
 .update-banner .update-text { font-weight: 600; }
 .update-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }

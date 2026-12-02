@@ -178,7 +178,7 @@ für dein System und `protoc` (unter Windows: `powershell -File scripts/setup-pr
 
 ```sh
 pnpm install
-pnpm tauri dev                       # Entwicklungs-Build
+pnpm app:dev                         # Entwicklungs-Build (eigene Identität, Schlüsselbund und Port 47601)
 pnpm build && pnpm test              # Oberfläche bauen und testen
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

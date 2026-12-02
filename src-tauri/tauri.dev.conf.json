@@ -1,0 +1,15 @@
+{
+  "identifier": "at.osulzer.mailbrain.dev",
+  "productName": "OSULZER Mailbrain (Dev)",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "OSULZER Mailbrain (Dev)",
+        "visible": false,
+        "width": 900,
+        "height": 640
+      }
+    ]
+  }
+}

@@ -274,3 +274,14 @@ test('agent texts are English after switching the language', async () => {
   expect(button(root, 'Revoke access')).toBeTruthy();
   expect(root.textContent).toContain('never used');
 });
+
+test('the HTTP command uses the reported MCP address (a dev build listens on its own port)', async () => {
+  vi.mocked(api.getIndexStatus).mockResolvedValue(overview({ mcp_url: 'http://127.0.0.1:47601/mcp' }));
+  const { root } = await open();
+  await create(root);
+  const snippets = [...root.querySelectorAll('pre')].map((p) => p.textContent);
+  expect(snippets).toContain(
+    `claude mcp add --transport http mailbrain http://127.0.0.1:47601/mcp --header "Authorization: Bearer ${TOKEN}"`,
+  );
+  expect(root.textContent).not.toContain('47600');
+});

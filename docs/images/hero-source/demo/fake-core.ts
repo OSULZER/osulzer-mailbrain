@@ -59,6 +59,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   get_update_status: () => UPDATE,
   check_for_update: () => UPDATE,
   set_update_check: () => UPDATE,
+  get_build_info: () => ({ dev: false, release_identity: true }),
   get_autostart: () => AUTOSTART,
   set_autostart: () => AUTOSTART,
   get_account_settings: (args) => accountSettings(Number(args?.accountId)),

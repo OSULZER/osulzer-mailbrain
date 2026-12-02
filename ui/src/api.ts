@@ -100,6 +100,14 @@ export interface UpdateStatus {
   release_url: string;
 }
 
+/** Mirrors `BuildInfo` (src-tauri/src/build_info.rs). */
+export interface BuildInfo {
+  /** A debug build. */
+  dev: boolean;
+  /** The app identifier is the release one. */
+  release_identity: boolean;
+}
+
 /** Mirrors `AutostartStatus` (src-tauri/src/startup.rs). */
 export interface AutostartStatus {
   enabled: boolean;
@@ -344,6 +352,7 @@ export const api = {
   dismissUpdate: (version: string) => invoke<UpdateStatus>('dismiss_update', { version }),
   installUpdate: () => invoke<void>('install_update'),
   openReleasePage: () => invoke<void>('open_release_page'),
+  getBuildInfo: () => invoke<BuildInfo>('get_build_info'),
   getAutostart: () => invoke<AutostartStatus>('get_autostart'),
   setAutostart: (on: boolean) => invoke<AutostartStatus>('set_autostart', { on }),
   getAccountSettings: (id: number) =>

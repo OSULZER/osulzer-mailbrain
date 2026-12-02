@@ -214,6 +214,7 @@ export const de = {
   'frame.settings': 'Einstellungen',
   'frame.back': '← Zurück',
   'frame.settings_title': 'OSULZER Mailbrain · Einstellungen',
+  'frame.dev_identity_warning': 'Dev-Build mit der Release-Identität – bitte mit pnpm app:dev starten',
   'frame.status_failed': 'Der Status konnte nicht geladen werden.',
   'common.cancel': 'Abbrechen',
   'home.status': 'Status',
