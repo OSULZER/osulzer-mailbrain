@@ -56,7 +56,7 @@
     --success: #6fcf97;
     --nav-on-bg: #3a1a2b;
     --nav-on-text: #f1b5d2;
-              }
+  }
 }
 
 * { box-sizing: border-box; }
@@ -361,6 +361,7 @@ dialog .actions { margin-top: 16px; }
 .plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .sig { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .sig-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
+.badge { font-size: 0.8rem; color: var(--accent-text); background: var(--accent); border-radius: 999px; padding: 0 8px; }
 .recipient { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .recipient-entry { overflow-wrap: anywhere; }
 .smtp-section { display: flex; flex-direction: column; gap: 12px; }
