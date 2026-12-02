@@ -69,9 +69,6 @@ beforeEach(() => {
     indexCb = cb;
     return unlistenIndex;
   });
-  // jsdom has no modal dialogs.
-  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
 
 test('removing the account asks the backend again and shows the wizard', async () => {

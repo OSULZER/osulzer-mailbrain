@@ -124,9 +124,11 @@ input, textarea, select {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 8px 10px;
 }
+input:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--accent); }
+input:disabled, textarea:disabled { opacity: 0.6; }
 
 /* Own arrow instead of the system one, so a list looks like the other fields. */
 select {
@@ -150,20 +152,23 @@ select option { color: var(--text); background-color: var(--bg); }
 button {
   font: inherit;
   color: var(--text);
-  background: transparent;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 14px;
+  border-radius: 8px;
+  padding: 7px 14px;
   cursor: pointer;
 }
-button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); font-weight: 600; }
+button.primary:hover:not(:disabled) { border-color: var(--primary); filter: brightness(0.92); }
 button.danger { color: var(--danger); border-color: var(--danger); }
+wa-switch { align-self: flex-start; }
 button:disabled { opacity: 0.55; cursor: progress; }
 
 form > button { align-self: flex-start; }
 .password-row button { align-self: flex-start; }
 
-progress { width: 100%; height: 10px; accent-color: var(--accent); }
+wa-progress-bar { width: 100%; }
 
 p { margin: 0; }
 .muted { color: var(--muted); font-size: 0.9rem; }
@@ -172,17 +177,6 @@ p { margin: 0; }
 [hidden] { display: none !important; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-
-dialog {
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 20px;
-  max-width: min(440px, calc(100vw - 32px));
-}
-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
-dialog .actions { margin-top: 16px; }
 
 /* Shell: sidebar and content */
 .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
@@ -217,7 +211,6 @@ dialog .actions { margin-top: 16px; }
 .home-accounts:empty { display: none; }
 .home-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .home-cols > .card { min-width: 0; }
-.overview-account wa-progress-bar { width: 100%; }
 .latest-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .latest-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .latest-body { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
@@ -236,9 +229,13 @@ dialog .actions { margin-top: 16px; }
   .sidebar-foot { margin-top: 8px; }
 }
 
+/* Pages that are a column of blocks (activity, agents) */
+.page-stack { display: flex; flex-direction: column; gap: 16px; }
+.page-stack > .card { padding: 16px 20px; }
+
 /* Activity log */
 .filter { display: flex; gap: 6px; flex-wrap: wrap; }
-.filter-button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.filter-button[aria-pressed="true"] { background: var(--nav-on-bg); border-color: var(--primary); color: var(--nav-on-text); font-weight: 600; }
 
 .entries, .clients { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .entry, .client {
@@ -366,13 +363,12 @@ dialog .actions { margin-top: 16px; }
 .settings-form { display: flex; flex-direction: column; gap: 12px; }
 .radio-group { display: flex; flex-direction: column; gap: 8px; }
 .radio { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; font-size: 1rem; }
-.radio input { margin-top: 5px; }
+.radio input { margin-top: 5px; accent-color: var(--primary); }
 .confirm { border: 1px solid var(--accent); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .warning { color: var(--danger); font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .sig { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .sig-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
-.badge { font-size: 0.8rem; color: var(--accent-text); background: var(--accent); border-radius: 999px; padding: 0 8px; }
 .recipient { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .recipient-entry { overflow-wrap: anywhere; }
 .entry-undo, .entry-undone { padding: 0 12px 8px; }
@@ -400,8 +396,9 @@ dialog .actions { margin-top: 16px; }
 .settings-nav { display: flex; flex-direction: column; gap: 16px; }
 .settings-nav h3 { font-size: 0.85rem; text-transform: none; color: var(--muted, inherit); margin: 0 0 4px; overflow-wrap: anywhere; }
 .settings-nav .plain-list { gap: 2px; }
-.settings-nav button { width: 100%; text-align: left; }
-.settings-nav button[aria-current="page"] { background: var(--accent); color: var(--accent-text); }
+.settings-nav button { width: 100%; text-align: left; border-color: transparent; background: transparent; }
+.settings-nav button:hover:not(:disabled) { background: var(--surface); border-color: var(--border); }
+.settings-nav button[aria-current="page"] { background: var(--nav-on-bg); border-color: transparent; color: var(--nav-on-text); font-weight: 600; }
 .settings-content { min-width: 0; max-width: 640px; display: flex; flex-direction: column; gap: 16px; }
 .settings-page-title { font-size: 1.3rem; margin: 0; overflow-wrap: anywhere; }
 #set-nav-select { display: none; max-width: 28rem; }
@@ -415,6 +412,7 @@ dialog .actions { margin-top: 16px; }
 .style-generator { border: 0; padding: 0; margin: 0 0 16px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .style-generator legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .style-radio { display: inline-flex; align-items: center; gap: 4px; }
+.style-radio input { accent-color: var(--primary); }
 .style-register { margin-top: 20px; display: flex; flex-direction: column; gap: 8px; }
 .style-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 .style-head h3 { margin: 0; }
@@ -422,16 +420,12 @@ dialog .actions { margin-top: 16px; }
 .style-job p { margin: 0; }
 .style-elapsed { font-variant-numeric: tabular-nums; }
 .style-job-hint { font-size: 0.85rem; }
-/* Moving bar: the length of a model run is not known in advance. */
-.style-bar { position: relative; height: 4px; border-radius: 2px; overflow: hidden; background: var(--border); }
-.style-bar span { position: absolute; top: 0; bottom: 0; width: 30%; border-radius: 2px; background: var(--accent); animation: style-bar 1.6s ease-in-out infinite; }
-@keyframes style-bar { from { left: -30%; } to { left: 100%; } }
-@media (prefers-reduced-motion: reduce) { .style-bar span { animation: none; left: 0; width: 100%; opacity: 0.5; } }
 .style-prompt { margin: 0; padding: 8px; border-radius: 6px; background: var(--bg, transparent); user-select: all; overflow-wrap: anywhere; }
 .llm-result { margin: 8px 0 0; overflow-wrap: anywhere; }
 
-.dev-banner { padding: 8px 12px; margin-bottom: 12px; border: 1px solid currentColor; border-radius: 8px; font-weight: 600; }
-.update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px; margin-bottom: 12px; border: 1px solid currentColor; border-radius: 8px; }
+.dev-banner, .update-banner { display: block; margin-bottom: 12px; }
+.dev-banner { font-weight: 600; }
+.update-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .update-banner .update-text { font-weight: 600; }
 .update-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
@@ -472,7 +466,6 @@ dialog .actions { margin-top: 16px; }
 .wizard-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
 .wizard-foot-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .wizard-progress { display: flex; flex-direction: column; gap: 4px; }
-.wizard-progress wa-progress-bar { width: 100%; }
 .wizard-row { display: flex; justify-content: space-between; gap: 12px; font-size: 0.9rem; }
 .wizard-index, .wizard-agent, .wizard-agent-result { display: flex; flex-direction: column; gap: 12px; }
 .wizard-snippet h3 { font-size: 0.9rem; margin: 0 0 4px; }

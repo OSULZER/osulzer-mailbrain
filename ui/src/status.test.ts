@@ -56,29 +56,29 @@ test('re-render keeps the password input and its value', () => {
   expect(input.value).toBe('geheim');
   expect(root.textContent).toContain('3.000 von 12.500 Mails');
 });
-test('progress bar is a progress element with the percentage', () => {
+test('progress bar shows the percentage', () => {
   const root = document.createElement('div');
   renderStatus(root, [base]);
-  expect(root.querySelector('progress')!.value).toBe(20);
+  expect(root.querySelector('wa-progress-bar')!.getAttribute('value')).toBe('20');
 });
 test('first sync without a count shows an indeterminate progress bar', () => {
   const root = document.createElement('div');
   const reading: AccountStatus = { ...base, total_messages: 0, text_synced: 0, headers_synced: 0 };
   renderStatus(root, [reading]);
-  const bar = root.querySelector('progress')!;
+  const bar = root.querySelector('wa-progress-bar')!;
   expect(bar.hasAttribute('value')).toBe(false);
-  expect(bar.hasAttribute('aria-valuenow')).toBe(false);
+  expect(bar.hasAttribute('indeterminate')).toBe(true);
   expect(root.textContent).toContain('Postfach wird gelesen');
   // Once counted, the same bar shows the percentage again.
   renderStatus(root, [base]);
-  expect(root.querySelector('progress')).toBe(bar);
-  expect(bar.value).toBe(20);
+  expect(root.querySelector('wa-progress-bar')).toBe(bar);
+  expect(bar.getAttribute('value')).toBe('20');
   expect(root.textContent).toContain('2.500 von 12.500 Mails');
 });
 test('an idle empty mailbox is complete, not indeterminate', () => {
   const root = document.createElement('div');
   renderStatus(root, [{ ...base, sync_state: 'idle', total_messages: 0, text_synced: 0 }]);
-  expect(root.querySelector('progress')!.value).toBe(100);
+  expect(root.querySelector('wa-progress-bar')!.getAttribute('value')).toBe('100');
   expect(progressLabel({ ...base, sync_state: 'idle', total_messages: 0, text_synced: 0 }))
     .toBe('0 von 0 Mails');
 });
@@ -121,7 +121,7 @@ test('three stage rows with icon labels, counts and progress', () => {
   expect(a!.textContent).toContain('12.480 von 31.200');
   expect(a!.textContent).toContain('ca. 4 Min.');
   expect(iconLabel(a!)).toBe('läuft');
-  expect(a!.querySelector('progress')!.value).toBe(40);
+  expect(a!.querySelector('wa-progress-bar')!.getAttribute('value')).toBe('40');
   expect(b!.textContent).toContain('Sprachmodell herunterladen');
   expect(b!.textContent).toContain('312 von 465 MB');
   expect(iconLabel(b!)).toBe('läuft');
@@ -189,7 +189,7 @@ test('headers synced, text still coming: index bar shows the real share', () => 
   renderIndex(root, overview({ index: { messages: 31200, indexed: 2000, pending_index: 0, failed_index: 0, pending_embed: 0, failed_embed: 0 } }));
   const a = rows(root)[0]!;
   expect(iconLabel(a)).toBe('läuft');
-  expect(a.querySelector('progress')!.value).toBe(6);
+  expect(a.querySelector('wa-progress-bar')!.getAttribute('value')).toBe('6');
   expect(a.textContent).toContain('2.000 von 31.200');
 });
 
@@ -201,7 +201,7 @@ test('everything done: stages at 100 percent, finished model shows only its size
   }));
   for (const r of rows(root)) {
     expect(iconLabel(r)).toBe('fertig');
-    expect(r.querySelector('progress')!.value).toBe(100);
+    expect(r.querySelector('wa-progress-bar')!.getAttribute('value')).toBe('100');
   }
   expect(rows(root)[1]!.textContent).toContain('470,0 MB');
   expect(rows(root)[1]!.textContent).not.toContain(' von ');
@@ -213,7 +213,7 @@ test('model loading from disk: no byte count, indeterminate bar', () => {
   const b = rows(root)[1]!;
   expect(b.textContent).toContain('Sprachmodell wird geladen');
   expect(b.textContent).not.toContain(' von ');
-  expect(b.querySelector('progress')!.hasAttribute('value')).toBe(false);
+  expect(b.querySelector('wa-progress-bar')!.hasAttribute('value')).toBe(false);
 });
 
 const select = (root: HTMLElement) => root.querySelector<HTMLSelectElement>('select.threads-select')!;
@@ -507,7 +507,7 @@ test('password inputs of different cards have different ids', () => {
 test('the removal confirm names the address and what is deleted', () => {
   const root = document.createElement('div');
   renderStatus(root, [base, second]);
-  expect(cardsOf(root)[1]!.querySelector('dialog p')!.textContent).toBe(
+  expect(cardsOf(root)[1]!.querySelector('wa-dialog p')!.textContent).toBe(
     'Konto „c@d.at“ entfernen? Mailbrain löscht seinen lokalen Index, seine Einstellungen ' +
     '(Rechte-Stufe, Signaturen, erlaubte Empfänger, Anweisungen, Schreibstil) und das gespeicherte Passwort. ' +
     'Am Mailserver wird nichts gelöscht, auch Entwürfe bleiben dort.',
@@ -527,7 +527,7 @@ test('each card and its controls have accessible names with the address', () => 
     expect(label('Jetzt synchronisieren')).toBe(`Konto ${address} jetzt synchronisieren`);
     expect(label('Konto entfernen')).toBe(`Konto ${address} entfernen`);
     expect(label('Passwort aktualisieren')).toBe(`Passwort für ${address} aktualisieren`);
-    const progress = card.querySelector('progress')!.getAttribute('aria-label')!;
+    const progress = card.querySelector('wa-progress-bar')!.getAttribute('label')!;
     expect(progress).toBe(`Fortschritt der Synchronisation von ${address}`);
     names.push(heading.id, label('Jetzt synchronisieren')!, label('Konto entfernen')!, label('Passwort aktualisieren')!, progress);
   }

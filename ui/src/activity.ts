@@ -85,6 +85,7 @@ export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => voi
   const empty = el('p', 'muted');
   const more = button(t('activity.more'));
   const mailRoot = el('div');
+  panel.classList.add('page-stack');
   panel.append(filterBar, listError, mailRoot, empty, list, more);
 
   function renderEntry(e: ActivityEntry): HTMLElement {

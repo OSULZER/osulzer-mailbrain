@@ -2,7 +2,7 @@ import { api, errorText, type LlmSettings } from '../api';
 import { button, el, errorLine, setError } from '../dom';
 import { messageText, t } from '../i18n';
 import type { SettingsPage } from './app';
-import { field, parseIntInRange, section, submitButton, textInput } from './controls';
+import { field, parseIntInRange, section, submitButton, switchControl, textInput } from './controls';
 
 const BUDGET_MIN = 5000;
 const BUDGET_MAX = 200000;
@@ -47,11 +47,7 @@ export function createLlmSettings(): SettingsPage {
   const budget = textInput('number');
   budget.min = String(BUDGET_MIN);
   budget.max = String(BUDGET_MAX);
-  const noThinking = el('input');
-  noThinking.type = 'checkbox';
-  noThinking.id = 'set-llm-no-thinking';
-  const noThinkingRow = el('label', 'radio');
-  noThinkingRow.append(noThinking, el('span', undefined, t('llm.no_thinking')));
+  const noThinking = switchControl('set-llm-no-thinking', t('llm.no_thinking'));
   const save = submitButton(t('common.save'));
   const test = button(t('llm.test'));
   const err = errorLine();
@@ -69,7 +65,7 @@ export function createLlmSettings(): SettingsPage {
     modelField, modelRow,
     field(t('llm.api_key'), key, 'set-llm-key'), keyRow,
     field(t('llm.budget'), budget, 'set-llm-budget'),
-    noThinkingRow,
+    noThinking,
     el('p', 'muted', t('llm.no_thinking_hint')),
     actions,
     el('p', 'muted', t('llm.general_hint')),

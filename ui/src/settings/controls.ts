@@ -15,6 +15,18 @@ export function field(labelText: string, control: HTMLElement, id: string): HTML
   return wrap;
 }
 
+/** The parts of `wa-switch` the settings use (the element itself is registered in wa.ts). */
+export type SwitchElement = HTMLElement & { checked: boolean; disabled: boolean };
+
+/** A Web Awesome switch with its label text; it fires `change` when toggled. */
+export function switchControl(id: string, labelText: string): SwitchElement {
+  const sw = el('wa-switch') as SwitchElement;
+  sw.id = id;
+  sw.checked = false;
+  sw.textContent = labelText;
+  return sw;
+}
+
 export function textInput(type = 'text', opts: { required?: boolean } = {}): HTMLInputElement {
   const i = el('input');
   i.type = type;

@@ -41,7 +41,7 @@ export function mountAgents(panel: HTMLElement): () => void {
   const actionError = errorLine();
   const tokenRoot = el('div');
 
-  const form = el('form', 'add-agent');
+  const form = el('form', 'add-agent card');
   const label = el('label', undefined, t('agents.name_label'));
   const input = el('input');
   input.id = 'agent-name';
@@ -53,7 +53,10 @@ export function mountAgents(panel: HTMLElement): () => void {
   field.append(label, input);
   form.append(field, add);
 
-  panel.append(address, addressError, bridge.root, clientsRoot, noClients, actionError, tokenRoot, form);
+  const connect = el('section', 'card');
+  connect.append(address, addressError, bridge.root);
+  panel.classList.add('page-stack');
+  panel.append(connect, clientsRoot, noClients, actionError, tokenRoot, form);
 
   function renderClient(c: McpClient): HTMLElement {
     const li = el('li', `client${c.revoked_at !== null ? ' revoked' : ''}`);

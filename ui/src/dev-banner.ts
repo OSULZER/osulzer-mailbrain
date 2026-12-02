@@ -16,7 +16,8 @@ export function mountDevBanner(host: HTMLElement): { dispose(): void } {
       host.replaceChildren();
       return;
     }
-    const bar = el('div', 'dev-banner', t('frame.dev_identity_warning'));
+    const bar = el('wa-callout', 'dev-banner', t('frame.dev_identity_warning'));
+    bar.setAttribute('variant', 'warning');
     bar.setAttribute('role', 'alert');
     host.replaceChildren(bar);
   }

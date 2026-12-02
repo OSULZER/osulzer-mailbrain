@@ -209,8 +209,6 @@ test('two accounts show two cards and the shared index and storage lines once', 
 });
 
 test('confirming the removal of one card removes that account and then reports the change', async () => {
-  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  HTMLDialogElement.prototype.close = function () { this.open = false; };
   vi.mocked(api.getIndexStatus).mockResolvedValue(overview(100, 0));
   vi.mocked(api.removeAccount).mockResolvedValue(undefined);
   const changed = vi.fn();
@@ -220,7 +218,7 @@ test('confirming the removal of one card removes that account and then reports t
   const cards = Array.from(panel.querySelectorAll<HTMLElement>('section.account'));
   const buttons = (c: HTMLElement) => Array.from(c.querySelectorAll('button'));
   buttons(cards[1]!).find((b) => b.textContent === 'Konto entfernen')!.click();
-  expect(cards[1]!.querySelector('dialog')!.open).toBe(true);
+  expect(cards[1]!.querySelector<HTMLElement & { open: boolean }>('wa-dialog')!.open).toBe(true);
   expect(changed).not.toHaveBeenCalled();
   buttons(cards[1]!).find((b) => b.textContent === 'Entfernen')!.click();
   await vi.advanceTimersByTimeAsync(0);

@@ -115,3 +115,11 @@ test('the wizard callouts and the chosen tile keep 4.5:1 in light and dark', () 
     expect(contrast(tokens['--accent'], tokens['--surface'])).toBeGreaterThanOrEqual(4.5);
   }
 });
+
+test('selected filters and settings pages use the sidebar pair, which keeps 4.5:1', () => {
+  for (const selector of ['.filter-button[aria-pressed="true"]', '.settings-nav button[aria-current="page"]']) {
+    const rule = block(css, css.indexOf(`${selector} {`));
+    expect(rule, selector).toContain('background: var(--nav-on-bg)');
+    expect(rule, selector).toContain('color: var(--nav-on-text)');
+  }
+});
