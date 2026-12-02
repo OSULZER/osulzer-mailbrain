@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { defaultSmtpHost, looksLikeGmail, providerDefaults, validateForm } from './account-form';
+import { defaultSmtpHost, providerDefaults, validateForm } from './account-form';
 
 test('port must be an integer from 1 to 65535', () => {
   for (const p of ['', '0', '65536', '99.5', '1e3', 'abc', '-1']) {
@@ -23,11 +23,4 @@ test('provider defaults', () => {
     smtpHost: 'smtp.gmail.com', smtpPort: 465, smtpSecurity: 'tls',
   });
   expect(providerDefaults('imap')).toBeNull();
-});
-
-test('looksLikeGmail matches gmail.com and googlemail.com case-insensitively', () => {
-  expect(looksLikeGmail('x@GoogleMail.com')).toBe(true);
-  expect(looksLikeGmail(' x@gmail.com ')).toBe(true);
-  expect(looksLikeGmail('x@firma.example.org')).toBe(false);
-  expect(looksLikeGmail('x@gmail.com.example.org')).toBe(false);
 });

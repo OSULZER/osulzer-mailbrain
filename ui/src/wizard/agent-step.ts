@@ -1,7 +1,7 @@
 import { claudeCodeCommand, stdioConfig } from '../agents';
-import { api, errorText } from '../api';
+import { api, errorText, type UiMessage } from '../api';
 import { button, el, errorLine, setError } from '../dom';
-import { t } from '../i18n';
+import { messageText, t } from '../i18n';
 import { copyText } from './connect';
 
 export interface AgentStep {
@@ -41,7 +41,7 @@ export function createAgentStep(finish: () => void): AgentStep {
   later.addEventListener('click', finish);
   footer.append(later);
 
-  function showKey(command: string, json: string): void {
+  function showKey(blocks: Array<[string, string]>, copyValue: string, note: string | null): void {
     const status = el('p', 'error');
     status.setAttribute('role', 'alert');
     status.hidden = true;
@@ -52,13 +52,13 @@ export function createAgentStep(finish: () => void): AgentStep {
     };
     result.replaceChildren(
       el('p', 'wizard-hint', t('agents.token_once')),
-      block(t('wizard.agent_command'), command),
-      block(t('wizard.agent_json'), json),
+      ...(note === null ? [] : [el('p', 'error', note)]),
+      ...blocks.map(([title, text]) => block(title, text)),
       status,
     );
     const copy = button(t('wizard.copy_finish'), 'primary');
     copy.addEventListener('click', () => {
-      void copyText(command).then((copied) => {
+      void copyText(copyValue).then((copied) => {
         if (disposed) return;
         if (copied) finish();
         else {
@@ -75,11 +75,33 @@ export function createAgentStep(finish: () => void): AgentStep {
       create.disabled = true;
       setError(error, null);
       try {
-        const [created, overview] = await Promise.all([api.createMcpClient(nameInput.value.trim()), api.getIndexStatus()]);
+        const created = await api.createMcpClient(nameInput.value.trim());
+        // The client exists now; whatever happens next, its key must reach the screen.
+        let overview: { stdio_path: string | null; mcp_url: string | null; mcp_error: UiMessage | null } = {
+          stdio_path: null,
+          mcp_url: null,
+          mcp_error: null,
+        };
+        try {
+          overview = await api.getIndexStatus();
+        } catch {
+          // Fall back to "no bridge, no server": the key is shown without a command.
+        }
         if (disposed) return;
-        const url = overview.mcp_url ?? '';
-        showKey(claudeCodeCommand(url, created.token, overview.stdio_path), stdioConfig(created.token, overview.stdio_path));
         nameField.hidden = true;
+        if (overview.stdio_path === null && overview.mcp_url === null) {
+          const why = overview.mcp_error ? messageText(overview.mcp_error) : t('shell.mcp_off');
+          showKey([[t('wizard.agent_key'), created.token]], created.token, why);
+        } else {
+          showKey(
+            [
+              [t('wizard.agent_command'), claudeCodeCommand(overview.mcp_url, created.token, overview.stdio_path)],
+              [t('wizard.agent_json'), stdioConfig(created.token, overview.stdio_path, overview.mcp_url)],
+            ],
+            claudeCodeCommand(overview.mcp_url, created.token, overview.stdio_path),
+            null,
+          );
+        }
       } catch (e) {
         if (!disposed) setError(error, errorText(e));
         create.disabled = false;

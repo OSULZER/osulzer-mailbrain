@@ -461,3 +461,70 @@ test('the wizard is English when the language is English', async () => {
   expect(btn('Test connection')).toBeDefined();
   expect(btn('Back')).toBeDefined();
 });
+
+test('the add-account dialog cannot be cancelled while the account is being added', async () => {
+  let resolveAdd!: (a: AccountStatus) => void;
+  vi.mocked(api.addAccount).mockImplementation(() => new Promise<AccountStatus>((r) => { resolveAdd = r; }));
+  const added = vi.fn();
+  openAddAccountDialog(added);
+  const d = dialog()!;
+  pick('gmail', d);
+  btn('Weiter', d).click();
+  type('wizard-address', 'bea@example.com', d);
+  type('wizard-password', PASSWORD, d);
+  btn('Verbindung testen', d).click();
+  await settle();
+  btn('Konto hinzufügen', d).click();
+  await settle();
+  expect(btn('Abbrechen', d).disabled).toBe(true);
+  expect(btn('Zurück', d).disabled).toBe(true);
+  const hide = new CustomEvent('wa-hide', { cancelable: true, bubbles: true });
+  d.dispatchEvent(hide);
+  expect(hide.defaultPrevented).toBe(true);
+  btn('Abbrechen', d).click();
+  expect(dialog()).not.toBeNull();
+  resolveAdd(account);
+  await settle();
+  expect(added).toHaveBeenCalledTimes(1);
+  expect(dialog()).toBeNull();
+});
+
+test('the wizard sign-in step disables Back while the account is being added', async () => {
+  vi.mocked(api.addAccount).mockImplementation(() => new Promise<AccountStatus>(() => {}));
+  await toSignIn('gmail');
+  type('wizard-address', 'bea@example.com');
+  type('wizard-password', PASSWORD);
+  btn('Verbindung testen').click();
+  await settle();
+  btn('Weiter').click();
+  await settle();
+  expect(btn('Zurück').disabled).toBe(true);
+});
+
+test('the agent key is shown even when the index status call fails', async () => {
+  vi.mocked(api.createMcpClient).mockResolvedValue({
+    client: { id: 1, name: 'Claude Code', created_at: 1, last_used_at: null, revoked_at: null }, token: 'mb_secret',
+  });
+  await toIndexStep();
+  btn('Weiter').click();
+  vi.mocked(api.getIndexStatus).mockRejectedValue(new Error('boom'));
+  btn('Schlüssel erstellen').click();
+  await settle();
+  expect(api.createMcpClient).toHaveBeenCalledTimes(1);
+  expect(root.textContent).toContain('mb_secret');
+  expect(root.textContent).not.toContain('--transport http mailbrain  ');
+});
+
+test('without a bridge and without a server the agent step shows the key and a message, not a broken command', async () => {
+  vi.mocked(api.createMcpClient).mockResolvedValue({
+    client: { id: 1, name: 'Claude Code', created_at: 1, last_used_at: null, revoked_at: null }, token: 'mb_secret',
+  });
+  await toIndexStep();
+  btn('Weiter').click();
+  vi.mocked(api.getIndexStatus).mockResolvedValue({ ...overview, stdio_path: null, mcp_url: null });
+  btn('Schlüssel erstellen').click();
+  await settle();
+  expect(root.textContent).toContain('mb_secret');
+  expect(root.textContent).not.toContain('claude mcp add');
+  expect(root.textContent).toContain('MCP-Server');
+});

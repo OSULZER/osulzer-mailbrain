@@ -38,7 +38,3 @@ export function providerDefaults(p: Provider): ProviderDefaults | null {
   }
   return null;
 }
-
-export function looksLikeGmail(address: string): boolean {
-  return /@(gmail|googlemail)\.com$/i.test(address.trim());
-}

@@ -35,6 +35,15 @@ test('clicking an entry asks to navigate; setPage marks the open one', () => {
   expect(app.querySelectorAll('[aria-current="page"]').length).toBe(1);
 });
 
+test('the badge shows 99+ above 99 and keeps the real number in its label', () => {
+  const { app, shell } = mount();
+  shell.setBadge(99);
+  expect(badge(app).textContent).toBe('99');
+  shell.setBadge(1234);
+  expect(badge(app).textContent).toBe('99+');
+  expect(badge(app).getAttribute('aria-label')).toBe('1234 neue Agent-Aktionen');
+});
+
 test('the badge is hidden at 0 and shows the number', () => {
   const { app, shell } = mount();
   expect(badge(app).hidden).toBe(true);

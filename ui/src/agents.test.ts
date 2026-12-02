@@ -299,3 +299,21 @@ test('without a bridge the agents page shows the HTTP command with the reported 
   const { root } = await open();
   expect(root.querySelector('.bridge-path')!.textContent).toContain('mailbrain http://127.0.0.1:47601/mcp');
 });
+
+test('a dev server on another port is passed to the stdio bridge in the command and the JSON', async () => {
+  const { claudeCodeCommand, stdioConfig } = await import('./agents');
+  const path = 'C:\dev\mailbrain-mcp-stdio.exe';
+  const dev = 'http://127.0.0.1:47601/mcp';
+  expect(claudeCodeCommand(dev, TOKEN, path)).toBe(
+    `claude mcp add mailbrain --env MAILBRAIN_TOKEN=${TOKEN} --env MAILBRAIN_URL=${dev} -- "${path}"`,
+  );
+  expect(JSON.parse(stdioConfig(TOKEN, path, dev)).mcpServers.mailbrain.env).toEqual({
+    MAILBRAIN_TOKEN: TOKEN,
+    MAILBRAIN_URL: dev,
+  });
+  // The release port is the bridge's default: no variable.
+  const release = 'http://127.0.0.1:47600/mcp';
+  expect(claudeCodeCommand(release, TOKEN, path)).not.toContain('MAILBRAIN_URL');
+  expect(JSON.parse(stdioConfig(TOKEN, path, release)).mcpServers.mailbrain.env).toEqual({ MAILBRAIN_TOKEN: TOKEN });
+  expect(claudeCodeCommand(null, TOKEN, path)).not.toContain('MAILBRAIN_URL');
+});

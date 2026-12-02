@@ -114,7 +114,10 @@ export function mountWizard(root: HTMLElement, onDone: () => void): () => void {
       }
       case 'signin': {
         let adding = false;
-        const update = (): void => { next.disabled = adding || !flow.canAdd(); };
+        const update = (): void => {
+          next.disabled = adding || !flow.canAdd();
+          back.disabled = adding;
+        };
         const view = flow.signInView(update);
         title.textContent = view.title;
         body = el('div');
@@ -199,16 +202,23 @@ export function openAddAccountDialog(onAdded: (account: AccountStatus) => void):
   dialog.setAttribute('label', t('wizard.dialog_title'));
   dialog.setAttribute('open', '');
 
+  // While the account is being added nothing may close the dialog: the add would still finish.
+  let adding = false;
   const close = (): void => {
     flow.discard();
     dialog.remove();
     offLanguage();
   };
+  dialog.addEventListener('wa-hide', (ev) => {
+    if (adding && ev.target === dialog) ev.preventDefault();
+  });
   // The dialog's own close button and Escape.
   dialog.addEventListener('wa-after-hide', (ev) => {
     if (ev.target === dialog) close();
   });
-  const offLanguage = onLanguageChange(close);
+  const offLanguage = onLanguageChange(() => {
+    if (!adding) close();
+  });
 
   function draw(): void {
     const body = el('div');
@@ -228,8 +238,11 @@ export function openAddAccountDialog(onAdded: (account: AccountStatus) => void):
       });
       footer.append(cancel, next);
     } else {
-      let adding = false;
-      const update = (): void => { next.disabled = adding || !flow.canAdd(); };
+      const update = (): void => {
+        next.disabled = adding || !flow.canAdd();
+        cancel.disabled = adding;
+        back.disabled = adding;
+      };
       const view = flow.signInView(update);
       body.append(el('h3', undefined, view.title), view.root);
       update();

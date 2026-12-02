@@ -240,8 +240,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(UiLanguage::System)
         .effective(system_lang());
     let db_for_updates = db.clone();
-    // A dev build must not register itself for the login start or record its own path: the
-    // data folder (and the login entry) are shared with an installed release.
+    // A dev build must not register itself for the login start or record its own path: it must
+    // not touch the installed release's login entry (and a misconfigured `pnpm tauri dev` would
+    // even share its data folder; `pnpm app:dev` uses its own).
     if !cfg!(debug_assertions) {
         startup::on_release_start(app.handle(), &db, &dir);
     }
@@ -259,8 +260,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
     let updates = updates::create(app.handle());
     app.manage(updates.clone());
-    // A dev build (`pnpm tauri dev`) shares the data directory with an installed release, so it
-    // must not check on its own or offer installs; "check now" in the settings still works.
+    // A dev build must not check on its own or offer installs (it would replace itself with a
+    // release); "check now" in the settings still works.
     if !cfg!(debug_assertions) {
         updates::spawn_loop(app.handle().clone(), db_for_updates, updates);
     }

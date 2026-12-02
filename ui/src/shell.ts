@@ -96,7 +96,7 @@ export function mountShell(app: HTMLElement, nav: NavHandlers): Shell {
       else b.removeAttribute('aria-current');
     }
     badgeEl.hidden = badge <= 0;
-    badgeEl.textContent = String(badge);
+    badgeEl.textContent = badge > 99 ? '99+' : String(badge);
     badgeEl.setAttribute('aria-label', t('shell.badge_label', { n: badge }));
     // Re-attached after the label text was replaced.
     links.get('activity')!.append(badgeEl);
