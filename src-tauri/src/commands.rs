@@ -814,6 +814,28 @@ pub async fn list_activity(
     blocking_msg(move || activity_page(&db, kind.as_deref(), before_id)).await
 }
 
+/// Agent actions newer than the last one the user saw (the badge in the sidebar).
+#[tauri::command]
+pub async fn get_activity_unseen(state: State<'_, AppState>) -> Result<u32, UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || {
+        db.read(|c| activity::count_agent_since(c, settings::get_activity_seen(c)?))
+            .map_err(|e| user_error(&e))
+    })
+    .await
+}
+
+/// Marks the activity up to `id` as seen; an older id than the stored one changes nothing.
+#[tauri::command]
+pub async fn mark_activity_seen(id: i64, state: State<'_, AppState>) -> Result<(), UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || {
+        db.write(|tx| settings::set_activity_seen(tx, id))
+            .map_err(|e| user_error(&e))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn get_message_view(
     message_id: i64,

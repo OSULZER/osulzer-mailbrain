@@ -349,6 +349,10 @@ export const api = {
   /** `kind` undefined lists both kinds; `beforeId` pages to entries older than that id. */
   listActivity: (kind?: ActivityKind, beforeId?: number) =>
     invoke<ActivityEntry[]>('list_activity', { kind: kind ?? null, beforeId: beforeId ?? null }),
+  /** Agent actions newer than the last one seen (the Activity badge). */
+  getActivityUnseen: () => invoke<number>('get_activity_unseen'),
+  /** Marks the activity up to `id` as seen; the backend ignores an id older than the stored one. */
+  markActivitySeen: (id: number) => invoke<void>('mark_activity_seen', { id }),
   getMessageView: (messageId: number) => invoke<MessageView>('get_message_view', { messageId }),
   listMcpClients: () => invoke<McpClient[]>('list_mcp_clients'),
   createMcpClient: (name: string) => invoke<CreatedClient>('create_mcp_client', { name }),

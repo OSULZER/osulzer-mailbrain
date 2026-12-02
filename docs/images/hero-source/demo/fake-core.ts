@@ -46,6 +46,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const before = args?.beforeId as number | null | undefined;
     return ACTIVITY.filter((e) => (!kind || e.kind === kind) && (before == null || e.id < before));
   },
+  get_activity_unseen: () => 0,
+  mark_activity_seen: () => null,
   get_message_view: (args) => messageView(Number(args?.messageId)),
   list_mcp_clients: () => demoState.clients,
   create_mcp_client: (args): CreatedClient => {

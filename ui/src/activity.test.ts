@@ -386,3 +386,24 @@ test('a coded result and the user client are shown in the language of the window
     setLanguage('de');
   }
 });
+
+test('reports the newest id of the unfiltered list, not of a filtered one', async () => {
+  vi.mocked(api.listActivity).mockResolvedValue([entry(7), entry(5)]);
+  const root = document.createElement('div');
+  const onNewest = vi.fn();
+  mountActivity(root, onNewest);
+  await settle();
+  expect(onNewest).toHaveBeenCalledWith(7);
+
+  onNewest.mockClear();
+  vi.mocked(api.listActivity).mockResolvedValue([entry(5, { kind: 'write' })]);
+  button(root, 'Schreibend').click();
+  await settle();
+  expect(onNewest).not.toHaveBeenCalled();
+
+  vi.mocked(api.listActivity).mockResolvedValue([entry(9), entry(7), entry(5)]);
+  activityCb();
+  button(root, 'Alle').click();
+  await settle();
+  expect(onNewest).toHaveBeenLastCalledWith(9);
+});

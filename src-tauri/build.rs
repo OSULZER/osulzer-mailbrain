@@ -10,6 +10,8 @@ fn main() {
             "get_index_status",
             "set_embed_threads",
             "list_activity",
+            "get_activity_unseen",
+            "mark_activity_seen",
             "get_message_view",
             "list_mcp_clients",
             "create_mcp_client",

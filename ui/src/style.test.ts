@@ -63,6 +63,18 @@ test('contrast is at least 4.5:1', () => {
   }
 });
 
+test('sidebar text pairs have at least 4.5:1', () => {
+  const surface = { light: '#ffffff', dark: '#1d2229' };
+  for (const [name, t] of [['light', light], ['dark', dark]] as const) {
+    const merged = { ...light, ...t };
+    const bg = name === 'light' ? surface.light : surface.dark;
+    expect(contrast(merged['--text'], bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(merged['--muted'], bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(merged['--nav-on-text'], merged['--nav-on-bg'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(merged['--text'], merged['--bg'])).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 test('Web Awesome brand ramp is built on the primary color', () => {
   expect(light['--wa-color-brand-50']).toBe('#d6267a');
   expect(light['--wa-color-brand-50']).toBe(light['--primary']);

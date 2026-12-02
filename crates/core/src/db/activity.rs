@@ -244,6 +244,18 @@ pub fn list(
     Ok(rows.into_iter().map(|(e, _)| e).collect())
 }
 
+/// How many actions of agents (rows with a client name, not the user's own) are newer than
+/// `seen_id`; `None` counts all of them.
+pub fn count_agent_since(c: &Connection, seen_id: Option<i64>) -> Result<u32> {
+    let n: i64 = c.query_row(
+        "SELECT COUNT(*) FROM activity_log
+         WHERE id > ?1 AND client_name NOT IN (?2, 'Benutzer')",
+        rusqlite::params![seen_id.unwrap_or(0), CLIENT_USER],
+        |r| r.get(0),
+    )?;
+    Ok(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
 /// One entry together with the undo data stored with it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActivityDetail {
@@ -298,6 +310,31 @@ mod tests {
             undo,
             ..act(ts, Kind::Write, None, params, "ok")
         }
+    }
+
+    #[test]
+    fn count_agent_since_skips_the_users_own_rows_and_seen_ones() {
+        let db = Db::open_in_memory().unwrap();
+        let none = json!({});
+        let (a, b) = db
+            .write(|tx| {
+                let a = append(tx, &write_act(NOW, "move_email", &none, None))?;
+                let b = append(tx, &write_act(NOW, "set_flags", &none, None))?;
+                for name in [CLIENT_USER, "Benutzer"] {
+                    append(
+                        tx,
+                        &NewActivity {
+                            client_name: name,
+                            ..write_act(NOW, "undo", &none, None)
+                        },
+                    )?;
+                }
+                Ok((a, b))
+            })
+            .unwrap();
+        assert_eq!(db.read(|c| count_agent_since(c, None)).unwrap(), 2);
+        assert_eq!(db.read(|c| count_agent_since(c, Some(a))).unwrap(), 1);
+        assert_eq!(db.read(|c| count_agent_since(c, Some(b))).unwrap(), 0);
     }
 
     #[test]

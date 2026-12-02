@@ -436,6 +436,8 @@ pub fn run() {
             commands::get_index_status,
             commands::set_embed_threads,
             commands::list_activity,
+            commands::get_activity_unseen,
+            commands::mark_activity_seen,
             commands::get_message_view,
             commands::list_mcp_clients,
             commands::create_mcp_client,

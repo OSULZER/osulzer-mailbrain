@@ -1,30 +1,46 @@
 import { createAccountForm } from './account-form';
 import { type AccountStatus, api } from './api';
-import { button, el } from './dom';
+import { mountActivity } from './activity';
+import { mountAgents } from './agents';
+import { el, subscribe } from './dom';
 import { mountHome, type Home } from './home';
 import { onLanguageChange, t } from './i18n';
+import type { Key } from './i18n/de';
 import { mountSettings, type SettingsPageId, type SettingsPanel } from './settings';
+import { mountShell, type Shell, type ShellPage } from './shell';
 
 export interface View {
-  /** Shows the connect form without accounts, else the current page (start page or settings). */
+  /** Shows the connect form without accounts, else the shell with the current page. */
   show(accounts: AccountStatus[]): void;
   /** Loads the current status from the backend and shows it. */
   refresh(): Promise<void>;
   /** Switches to the settings page (needs at least one account). */
   openSettings(): void;
-  /** Switches back to the start page. */
+  /** Switches back to the overview. */
   openHome(): void;
   /** Draws the current page again (after a language switch); the open settings page and account stay. */
   rerender(): void;
 }
 
-type Page = 'connect' | 'home' | 'settings';
+type Page = 'connect' | ShellPage;
 
-/** Switches `app` between the connect form, the start page and the settings page. */
+const TITLES: Record<ShellPage, Key> = {
+  overview: 'shell.nav_overview',
+  activity: 'shell.nav_activity',
+  agents: 'shell.nav_agents',
+  settings: 'shell.nav_settings',
+};
+
+/** Switches `app` between the connect form (no account) and the shell with its pages. */
 export function createView(app: HTMLElement): View {
   let page: Page | null = null;
+  let shell: Shell | null = null;
+  let stopShellFeeds: (() => void) | null = null;
   let home: Home | null = null;
   let settings: SettingsPanel | null = null;
+  let disposePage: (() => void) | null = null;
+  /** The settings page left last; reopening Settings continues there. */
+  let settingsPage: SettingsPageId | undefined;
   let latest: AccountStatus[] = [];
 
   // After adding or removing an account the backend is asked again: a snapshot returned by a
@@ -38,51 +54,93 @@ export function createView(app: HTMLElement): View {
     });
   };
 
-  /** Runs the dispose of whatever is mounted (the status poll stops with the start page). */
-  function unmount(): void {
+  /** Runs the dispose of whatever page is mounted (the status poll stops with the overview). */
+  function unmountPage(): void {
     home?.dispose();
-    settings?.dispose();
+    if (settings) {
+      settingsPage = settings.currentPage();
+      settings.dispose();
+    }
+    disposePage?.();
     home = null;
     settings = null;
+    disposePage = null;
+    shell?.main.replaceChildren();
     page = null;
   }
 
-  function header(title: string, action?: HTMLButtonElement): HTMLElement {
-    const bar = el('header', 'app-header');
-    bar.append(el('h1', undefined, title));
-    if (action) bar.append(action);
-    return bar;
+  /** The agent actions the user has not seen yet; the Activity page itself keeps them at zero. */
+  function refreshBadge(): void {
+    if (page === 'activity') return;
+    api.getActivityUnseen().then(
+      (n) => {
+        if (page !== 'activity') shell?.setBadge(n);
+      },
+      () => {
+        // The badge stays as it was; the next activity event asks again.
+      },
+    );
   }
 
-  function showPage(next: Page, settingsPage?: SettingsPageId): void {
-    unmount();
+  /** Feeds of the shell: the server state in the footer and the badge, until the shell goes. */
+  function startShellFeeds(s: Shell): () => void {
+    const setMcp = (o: { mcp_url: string | null; mcp_error: Parameters<Shell['setMcp']>[1] }): void =>
+      s.setMcp(o.mcp_url, o.mcp_error);
+    api.getIndexStatus().then(setMcp, () => {
+      // The footer stays empty; the next index event fills it.
+    });
+    const offIndex = subscribe(api.onIndex(setMcp));
+    const offActivity = subscribe(api.onActivity(refreshBadge));
+    refreshBadge();
+    return () => {
+      offIndex();
+      offActivity();
+    };
+  }
+
+  function dropShell(): void {
+    stopShellFeeds?.();
+    stopShellFeeds = null;
+    shell?.dispose();
+    shell = null;
+  }
+
+  function markSeen(id: number): void {
+    api.markActivitySeen(id).catch(() => {
+      // Not saved: the badge comes back at the next start.
+    });
+  }
+
+  function showPage(next: ShellPage): void {
+    if (!shell) return;
+    unmountPage();
     page = next;
-    const body = el('div', next === 'home' ? 'app-body' : 'app-body settings-body');
-    if (next === 'home') {
-      const open = button('', 'header-button');
-      open.id = 'open-settings';
-      const icon = el('span', undefined, '⚙');
-      icon.setAttribute('aria-hidden', 'true');
-      open.append(icon, t('frame.settings'));
-      open.addEventListener('click', openSettings);
-      app.replaceChildren(header('OSULZER Mailbrain', open), body);
+    shell.setPage(next);
+    const body = el('div', next === 'settings' ? 'app-body settings-body' : 'app-body');
+    const bar = el('header', 'app-header');
+    bar.append(el('h1', undefined, t(TITLES[next])));
+    shell.main.replaceChildren(bar, body);
+    if (next === 'overview') {
       home = mountHome(body, latest, changed);
+    } else if (next === 'activity') {
+      shell.setBadge(0);
+      disposePage = mountActivity(body, markSeen);
+    } else if (next === 'agents') {
+      disposePage = mountAgents(body);
     } else {
-      const back = button(t('frame.back'), 'header-button');
-      back.id = 'close-settings';
-      back.addEventListener('click', openHome);
-      app.replaceChildren(header(t('frame.settings_title'), back), body);
       // Adding or removing an account there refreshes the view like the status cards do.
       settings = mountSettings(body, changed, settingsPage);
     }
   }
 
-  function openSettings(): void {
-    if (latest.length > 0 && page !== 'settings') showPage('settings');
+  function navigate(next: ShellPage): void {
+    if (latest.length > 0 && next !== page) showPage(next);
   }
 
-  function openHome(): void {
-    if (latest.length > 0 && page !== 'home') showPage('home');
+  function ensureShell(): void {
+    if (shell) return;
+    shell = mountShell(app, { navigate });
+    stopShellFeeds = startShellFeeds(shell);
   }
 
   function show(accounts: AccountStatus[]): void {
@@ -90,32 +148,37 @@ export function createView(app: HTMLElement): View {
     if (accounts.length === 0) {
       // Drawn whenever it is not shown yet (also over an error paragraph); kept while typing.
       if (page !== 'connect') {
-        unmount();
+        unmountPage();
+        dropShell();
         page = 'connect';
         const wrap = el('div', 'connect-page');
-        wrap.append(header('OSULZER Mailbrain'), createAccountForm(() => changed()));
+        const bar = el('header', 'app-header');
+        bar.append(el('h1', undefined, 'OSULZER Mailbrain'));
+        wrap.append(bar, createAccountForm(() => changed()));
         app.replaceChildren(wrap);
       }
       return;
     }
     // With at least one account the connect form is only offered inside the settings.
-    if (page === null || page === 'connect') showPage('home');
-    else if (page === 'home') home?.update(accounts);
-    else settings?.update(accounts);
+    if (page === null || page === 'connect') {
+      ensureShell();
+      showPage('overview');
+    } else if (page === 'overview') home?.update(accounts);
+    else if (page === 'settings') settings?.update(accounts);
   }
 
   /** Draws the connect form or the current page again with the texts of the current language. */
   function rerender(): void {
-    if (page === 'home') showPage('home');
-    else if (page === 'settings') showPage('settings', settings?.currentPage());
-    else if (page === 'connect') {
+    if (page === 'connect') {
       page = null;
       show(latest);
+    } else if (page !== null) {
+      showPage(page);
     }
   }
 
   // The language is switched from the settings (`setLanguage`); every open view follows it.
   onLanguageChange(rerender);
 
-  return { show, refresh, openSettings, openHome, rerender };
+  return { show, refresh, openSettings: () => navigate('settings'), openHome: () => navigate('overview'), rerender };
 }

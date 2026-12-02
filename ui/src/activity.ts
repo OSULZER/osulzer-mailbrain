@@ -31,9 +31,11 @@ function senderAndSubject(e: ActivityEntry): string | null {
 
 /**
  * The activity log: newest first, filterable, paged with `before_id`. Mail-derived strings only
- * ever reach the DOM through `textContent`. Returns the dispose function for the start page.
+ * ever reach the DOM through `textContent`. Returns the dispose function for the page.
+ * `onNewest` gets the id of the newest entry whenever the unfiltered list was loaded (the page
+ * marks the activity up to it as seen).
  */
-export function mountActivity(panel: HTMLElement): () => void {
+export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => void): () => void {
   let filter: Filter = 'all';
   let entries: ActivityEntry[] = [];
   let hasMore = false;
@@ -222,6 +224,7 @@ export function mountActivity(panel: HTMLElement): () => void {
       }
       setError(listError, null);
       render();
+      if (filter === 'all' && entries[0]) onNewest?.(entries[0].id);
     } catch (e) {
       if (disposed || seq !== listSeq) return;
       setError(listError, errorText(e));

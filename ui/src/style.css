@@ -11,6 +11,8 @@
   --accent-text: #ffffff;
   --danger: #b3261e;
   --success: #1b6e3a;
+  --nav-on-bg: #fdeef5;
+  --nav-on-text: #b01c63;
   --font-body: Inter, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
 
   /* Web Awesome: brand ramp built on --primary (hex steps, contrast checked in style.test.ts) */
@@ -52,6 +54,8 @@
     --accent-text: #0e1420;
     --danger: #ff8a80;
     --success: #6fcf97;
+    --nav-on-bg: #3a1a2b;
+    --nav-on-text: #f1b5d2;
   }
 }
 
@@ -169,17 +173,41 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 dialog .actions { margin-top: 16px; }
 
-/* Header and start page */
+/* Shell: sidebar and content */
+.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
+.sidebar {
+  position: sticky; top: 32px; display: flex; flex-direction: column; gap: 2px; padding: 18px 14px;
+  min-height: calc(100vh - 64px); background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+}
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; margin: 0 6px 18px; }
+.brand-logo { width: 28px; height: 28px; flex: none; border-radius: 8px; background: linear-gradient(135deg, #d6267a, #2664b4); }
+.brand-name small { display: block; font-weight: 500; color: var(--muted); font-size: 0.75rem; }
+.nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.nav-link {
+  width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 9px 12px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; cursor: pointer;
+}
+.nav-link:hover { background: var(--bg); }
+.nav-link[aria-current="page"] { background: var(--nav-on-bg); color: var(--nav-on-text); font-weight: 600; }
+.nav-badge {
+  margin-left: auto; background: var(--primary); color: var(--primary-text); border-radius: 999px;
+  font-size: 0.75rem; font-weight: 600; padding: 1px 8px;
+}
+.nav-badge[hidden] { display: none; }
+.sidebar-foot { margin-top: auto; padding: 0 12px; font-size: 0.8rem; color: var(--muted); display: flex; align-items: baseline; gap: 6px; }
+.sidebar-foot[hidden] { display: none; }
+.mcp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+.sidebar-foot.bad .mcp-dot { background: var(--danger); }
+.shell-main { min-width: 0; }
 .app-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 2.5rem; margin-bottom: 20px; }
-.header-button { display: inline-flex; align-items: center; gap: 6px; }
 .home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
-.home > section, .home > aside { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
-@media (min-width: 1000px) {
-  .home { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); grid-template-rows: auto 1fr; align-items: start; }
-  .home-status { grid-column: 1; grid-row: 1; }
-  .home-agents { grid-column: 1; grid-row: 2; }
-  /* Header 2.5rem + its margin 20px + main padding 2 x 32px. */
-  .home-activity { grid-column: 2; grid-row: 1 / span 2; max-height: calc(100vh - 2.5rem - 84px); overflow: auto; position: sticky; top: 32px; }
+.home > section { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 699px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .sidebar { position: static; min-height: 0; }
+  .nav-list { flex-direction: row; flex-wrap: wrap; }
+  .nav-link { width: auto; }
+  .sidebar-foot { margin-top: 8px; }
 }
 
 /* Activity log */

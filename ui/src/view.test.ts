@@ -16,6 +16,8 @@ vi.mock('./api', async (importOriginal) => {
       onIndex: vi.fn(),
       listActivity: vi.fn(),
       onActivity: vi.fn(),
+      getActivityUnseen: vi.fn(),
+      markActivitySeen: vi.fn(),
       listMcpClients: vi.fn(),
       getAccountSettings: vi.fn(),
       getAttachmentSettings: vi.fn(),
@@ -62,6 +64,7 @@ beforeEach(() => {
   vi.mocked(api.listActivity).mockResolvedValue([]);
   vi.mocked(api.listMcpClients).mockResolvedValue([]);
   vi.mocked(api.onActivity).mockResolvedValue(() => {});
+  vi.mocked(api.getActivityUnseen).mockResolvedValue(0);
   vi.mocked(api.onIndex).mockImplementation(async (cb) => {
     indexCb = cb;
     return unlistenIndex;
@@ -122,21 +125,34 @@ test('adding an account shows the fresh status from the backend', async () => {
   expect(app.textContent).not.toContain('alt@b.at');
 });
 
-test('with an account the app shows the start page with all three regions and a settings button', async () => {
+test('with an account the app shows the shell: sidebar, overview page, status and the server state', async () => {
   const app = document.createElement('div');
   const view = createView(app);
   view.show([account]);
   await settle();
-  expect(app.querySelector('header.app-header h1')!.textContent).toBe('OSULZER Mailbrain');
-  expect(app.querySelector('[role="tab"]')).toBeNull();
-  expect(app.querySelector('section.home-status')).not.toBeNull();
-  expect(app.querySelector('section.home-agents')).not.toBeNull();
-  expect(app.querySelector('aside.home-activity')).not.toBeNull();
-  const open = app.querySelector<HTMLButtonElement>('#open-settings')!;
-  expect(open.textContent).toBe('⚙Einstellungen');
-  expect(open.querySelector('[aria-hidden="true"]')!.textContent).toBe('⚙');
-  expect(api.listActivity).toHaveBeenCalled();
+  expect(app.querySelector('header.app-header h1')!.textContent).toBe('Übersicht');
+  expect([...app.querySelectorAll('.nav-link')].map((b) => b.id)).toEqual([
+    'nav-overview', 'nav-activity', 'nav-agents', 'nav-settings',
+  ]);
+  expect(app.querySelector('.shell-main section.home-status')).not.toBeNull();
+  expect(app.querySelector('#shell-mcp')!.textContent).toBe('MCP-Server läuft · Port 47600');
   expect(api.getIndexStatus).toHaveBeenCalled();
+  expect(api.getActivityUnseen).toHaveBeenCalled();
+});
+
+test('Activity and Agents are pages of their own and load their data when opened', async () => {
+  const app = document.createElement('div');
+  createView(app).show([account]);
+  await settle();
+  expect(api.listActivity).not.toHaveBeenCalled();
+  app.querySelector<HTMLButtonElement>('#nav-activity')!.click();
+  await settle();
+  expect(api.listActivity).toHaveBeenCalled();
+  expect(app.querySelector('header.app-header h1')!.textContent).toBe('Aktivität');
+  app.querySelector<HTMLButtonElement>('#nav-agents')!.click();
+  await settle();
+  expect(api.listMcpClients).toHaveBeenCalled();
+  expect(app.textContent).toContain('MCP-Adresse: http://127.0.0.1:47600/mcp');
 });
 
 test('without an account the connect form is the whole page: no header buttons', () => {
@@ -144,11 +160,11 @@ test('without an account the connect form is the whole page: no header buttons',
   const view = createView(app);
   view.show([]);
   expect(app.querySelector('form.card')).not.toBeNull();
-  expect(app.querySelector('header button')).toBeNull();
-  expect(app.querySelector('#open-settings')).toBeNull();
+  expect(app.querySelector('.sidebar')).toBeNull();
+  expect(app.querySelector('.nav-link')).toBeNull();
 });
 
-test('the start page follows index-changed and stops listening when the settings open', async () => {
+test('the overview follows index-changed and stops listening when another page opens', async () => {
   const app = document.createElement('div');
   const view = createView(app);
   view.show([account]);
@@ -156,9 +172,10 @@ test('the start page follows index-changed and stops listening when the settings
   expect(app.textContent).toContain('2 von 3');
   indexCb({ ...overview, index: { ...overview.index, indexed: 3 } });
   expect(app.textContent).toContain('3 von 3');
+  const before = unlistenIndex.mock.calls.length;
   prepareSettings();
-  app.querySelector<HTMLButtonElement>('#open-settings')!.click();
-  expect(unlistenIndex).toHaveBeenCalledTimes(1);
+  app.querySelector<HTMLButtonElement>('#nav-settings')!.click();
+  expect(unlistenIndex.mock.calls.length).toBe(before + 1);
 });
 
 const second: AccountStatus = { ...account, account_id: 2, address: 'z@y.at' };
@@ -176,7 +193,7 @@ function prepareSettings() {
 
 function openSettings(app: HTMLElement) {
   prepareSettings();
-  app.querySelector<HTMLButtonElement>('#open-settings')!.click();
+  app.querySelector<HTMLButtonElement>('#nav-settings')!.click();
 }
 
 const removeInSettings = (app: HTMLElement, address: string) => {
@@ -193,7 +210,7 @@ test('with accounts the full-page form never appears; removing the last one in t
   await settle();
   view.show([account]);
   view.show([account, second]);
-  expect(app.querySelector('#close-settings')).not.toBeNull();
+  expect(app.querySelector('#nav-settings')!.getAttribute('aria-current')).toBe('page');
   expect(app.textContent).not.toContain('Konto verbinden');
 
   vi.mocked(api.removeAccount).mockResolvedValue(undefined);
@@ -201,14 +218,14 @@ test('with accounts the full-page form never appears; removing the last one in t
   removeInSettings(app, 'z@y.at');
   await settle();
   expect(api.removeAccount).toHaveBeenCalledWith(2);
-  expect(app.querySelector('#close-settings')).not.toBeNull();
+  expect(app.querySelector('#nav-settings')!.getAttribute('aria-current')).toBe('page');
   expect(app.querySelector('form.card')).toBeNull();
 
   vi.mocked(api.getStatus).mockResolvedValue([]);
   removeInSettings(app, 'a@b.at');
   await settle();
   expect(api.removeAccount).toHaveBeenCalledWith(1);
-  expect(app.querySelector('header button')).toBeNull();
+  expect(app.querySelector('.sidebar')).toBeNull();
   expect(app.textContent).toContain('Konto verbinden');
 });
 
@@ -231,7 +248,7 @@ test('a status-changed snapshot updates the start page in place', async () => {
   await settle();
   view.show([{ ...account, address: 'neu@b.at' }]);
   expect(app.textContent).toContain('neu@b.at');
-  expect(app.querySelector('#open-settings')).not.toBeNull();
+  expect(app.querySelector('#nav-settings')).not.toBeNull();
 });
 
 test('the connect form sits inside a width-limited .connect-page', () => {
