@@ -1,32 +1,225 @@
-import type { AccountStatus } from './api';
-import { el } from './dom';
-import { t } from './i18n';
-import { mountStatus } from './status';
+import { api, errorText, type AccountStatus, type ActivityEntry } from './api';
+import { clientName, isAgentAction, isUndoable } from './activity';
+import { createBridgeBox } from './bridge';
+import { button, el, errorLine, formatDateTime, setError, subscribe } from './dom';
+import { mailCount } from './format';
+import { messageText, t } from './i18n';
+import { isIndeterminate, lastSyncLabel, mountStatus, progressPercent, stateLabel } from './status';
+
+export interface HomeActions {
+  /** An account was removed in the details. */
+  onChanged(): void;
+  /** "+ Add agent": opens the Agents page. */
+  onAddAgent(): void;
+  /** "All": opens the Activity page. */
+  onOpenActivity(): void;
+}
 
 export interface Home {
-  /** A fresh status snapshot for the status cards. */
+  /** A fresh status snapshot for the account cards and the details. */
   update(accounts: AccountStatus[]): void;
   dispose(): void;
 }
 
-/** The overview page: the status cards (agents and activity have their own pages now). */
-export function mountHome(root: HTMLElement, accounts: AccountStatus[], onChanged: () => void): Home {
+/** How many agent actions the overview lists. */
+export const LATEST_COUNT = 3;
+
+type Tone = 'ok' | 'run' | 'bad';
+
+/** The badge of an account: up to date, indexing with its percentage, or the failed state. */
+export function accountBadge(s: AccountStatus): { text: string; tone: Tone } {
+  if (s.sync_state === 'error' || s.sync_state === 'auth_failed') return { text: stateLabel(s), tone: 'bad' };
+  if (s.sync_state === 'syncing') {
+    return isIndeterminate(s)
+      ? { text: stateLabel(s), tone: 'run' }
+      : { text: t('home.badge_indexing', { n: progressPercent(s) }), tone: 'run' };
+  }
+  return { text: stateLabel(s), tone: 'ok' };
+}
+
+function accountCard(s: AccountStatus): HTMLElement {
+  const card = el('article', 'card overview-account');
+  const head = el('div', 'card-header');
+  const title = el('h2', undefined, s.address);
+  title.id = `overview-account-${s.account_id}`;
+  card.setAttribute('aria-labelledby', title.id);
+  const badge = accountBadge(s);
+  const tag = el('span', 'badge', badge.text);
+  tag.dataset.tone = badge.tone;
+  head.append(title, tag);
+
+  const counts = [mailCount(s.total_messages)];
+  if (s.attachments_total > 0) counts.push(t('home.attachments', { n: s.attachments_total }));
+  counts.push(t('home.fetched', { when: lastSyncLabel(s, Math.floor(Date.now() / 1000)) }));
+  const meta = el('p', 'muted', counts.join(' · '));
+
+  const bar = el('progress');
+  bar.max = 100;
+  bar.setAttribute('aria-label', t('status.progress_aria', { address: s.address }));
+  // Without a value attribute the bar is indeterminate (the mailbox is not counted yet).
+  if (!isIndeterminate(s)) bar.value = progressPercent(s);
+  card.append(head, meta, bar);
+  if (s.last_error && badge.tone === 'bad') {
+    const err = el('p', 'error', messageText(s.last_error));
+    err.setAttribute('role', 'alert');
+    card.append(err);
+  }
+  return card;
+}
+
+/**
+ * The overview page: one card per account, the latest agent actions, the way to connect an agent.
+ * The sync, password, remove and index/thread controls of the former status page stay complete
+ * in the collapsible details below.
+ */
+export function mountHome(root: HTMLElement, accounts: AccountStatus[], actions: HomeActions): Home {
+  const home = el('div', 'home');
+  let disposed = false;
+
+  const accountsRoot = el('section', 'home-accounts');
+  accountsRoot.setAttribute('aria-label', t('home.accounts'));
+
+  // Latest agent actions.
+  const latest = el('section', 'card home-latest');
+  const latestHead = el('div', 'card-header');
+  const all = button(t('home.latest_all'));
+  latestHead.append(el('h2', undefined, t('home.latest')), all);
+  all.addEventListener('click', () => actions.onOpenActivity());
+  const latestList = el('ul', 'latest-list');
+  const latestEmpty = el('p', 'muted', t('home.latest_none'));
+  latestEmpty.hidden = true;
+  const latestError = errorLine();
+  latest.append(latestHead, latestList, latestEmpty, latestError);
+
+  // Connect an agent.
+  const connect = el('section', 'card home-connect');
+  const bridge = createBridgeBox();
+  const add = button(t('home.add_agent'), 'primary');
+  add.addEventListener('click', () => actions.onAddAgent());
+  const addRow = el('div', 'actions');
+  addRow.append(add);
+  connect.append(el('h2', undefined, t('home.connect')), bridge.root, addRow);
+
+  const cols = el('div', 'home-cols');
+  cols.append(latest, connect);
+
+  // The controls of the former status page.
+  const details = el('details', 'home-details');
+  details.append(el('summary', undefined, t('home.details')));
   const status = el('section', 'home-status');
   status.setAttribute('aria-label', t('home.status'));
-  const home = el('div', 'home');
-  home.append(status);
+  details.append(status);
+
+  home.append(accountsRoot, cols, details);
   root.append(home);
 
-  const statusPanel = mountStatus(status, accounts, onChanged);
-  let disposed = false;
+  const statusPanel = mountStatus(status, accounts, actions.onChanged);
+  const drawAccounts = (list: AccountStatus[]): void => accountsRoot.replaceChildren(...list.map(accountCard));
+  drawAccounts(accounts);
+
+  // --- latest actions ---
+  let entries: ActivityEntry[] = [];
+  let confirming: number | null = null;
+  const undoing = new Set<number>();
+  let seq = 0;
+
+  function actionRow(e: ActivityEntry): HTMLElement {
+    const li = el('li', 'latest-item');
+    const body = el('div', 'latest-body');
+    const mail = [e.message_from, e.message_subject].filter((p): p is string => !!p).join(' – ');
+    body.append(
+      el('span', 'latest-title', mail ? `${e.tool}: ${mail}` : e.tool),
+      el('span', 'muted', `${clientName(e)} · ${formatDateTime(e.ts)}`),
+    );
+    li.append(body);
+    if (isUndoable(e)) {
+      if (confirming !== e.id) {
+        const b = button(t('activity.undo'));
+        b.addEventListener('click', () => {
+          confirming = e.id;
+          setError(latestError, null);
+          drawLatest();
+        });
+        li.append(b);
+      } else {
+        const yes = button(t('activity.undo_yes'), 'primary');
+        yes.disabled = undoing.has(e.id);
+        yes.addEventListener('click', () => void undo(e.id));
+        const no = button(t('common.cancel'));
+        no.addEventListener('click', () => {
+          confirming = null;
+          drawLatest();
+        });
+        const box = el('div', 'latest-undo');
+        box.setAttribute('role', 'group');
+        box.setAttribute('aria-label', t('activity.undo_confirm_label'));
+        box.append(el('span', undefined, t('activity.undo_ask')), yes, no);
+        li.append(box);
+      }
+    }
+    return li;
+  }
+
+  function drawLatest(): void {
+    latestList.replaceChildren(...entries.map(actionRow));
+    latestEmpty.hidden = entries.length > 0;
+  }
+
+  async function undo(id: number): Promise<void> {
+    if (undoing.has(id)) return;
+    undoing.add(id);
+    drawLatest();
+    try {
+      await api.undoAction(id);
+      confirming = null;
+      setError(latestError, null);
+    } catch (e) {
+      confirming = null;
+      if (!disposed) setError(latestError, errorText(e));
+    } finally {
+      undoing.delete(id);
+    }
+    if (!disposed) await loadLatest();
+  }
+
+  async function loadLatest(): Promise<void> {
+    const mine = ++seq;
+    try {
+      const page = await api.listActivity();
+      if (disposed || mine !== seq) return;
+      entries = page.filter(isAgentAction).slice(0, LATEST_COUNT);
+      drawLatest();
+    } catch (e) {
+      if (disposed || mine !== seq) return;
+      setError(latestError, errorText(e));
+    }
+  }
+
+  // --- bridge path ---
+  api.getIndexStatus().then(
+    (o) => {
+      if (!disposed) bridge.set(o);
+    },
+    () => {
+      // The Agents page shows the error; the box stays hidden until an index event arrives.
+    },
+  );
+
+  const offActivity = subscribe(api.onActivity(() => void loadLatest()));
+  const offIndex = subscribe(api.onIndex((o) => bridge.set(o)));
+  void loadLatest();
 
   return {
     update(list) {
-      if (!disposed) statusPanel.update(list);
+      if (disposed) return;
+      drawAccounts(list);
+      statusPanel.update(list);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      offActivity();
+      offIndex();
       statusPanel.dispose();
       home.remove();
     },

@@ -20,8 +20,18 @@ function kindOf(filter: Filter): ActivityKind | undefined {
 }
 
 /** The user's own actions are logged with the empty client name, which no client can have (earlier rows say "Benutzer"); shown in the window's language. */
-function clientName(e: ActivityEntry): string {
+export function clientName(e: ActivityEntry): string {
   return e.client_name === '' || e.client_name === 'Benutzer' ? t('activity.client_user') : e.client_name;
+}
+
+/** An action of an agent: not the user's own (empty or legacy "Benutzer") and not the app's own ("Mailbrain"). */
+export function isAgentAction(e: ActivityEntry): boolean {
+  return e.client_name !== '' && e.client_name !== 'Benutzer' && e.client_name !== 'Mailbrain';
+}
+
+/** The entry offers "Undo": a write that is not undone yet and that the backend still can revert. */
+export function isUndoable(e: ActivityEntry): boolean {
+  return e.kind === 'write' && !e.undone && e.undo_available;
 }
 
 function senderAndSubject(e: ActivityEntry): string | null {
@@ -101,7 +111,7 @@ export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => voi
 
     if (e.kind === 'write' && e.undone) {
       li.append(el('p', 'entry-undone muted', t('activity.undone')));
-    } else if (e.kind === 'write' && e.undo_available) {
+    } else if (isUndoable(e)) {
       li.append(undoControls(e));
     }
     return li;

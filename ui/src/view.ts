@@ -121,7 +121,11 @@ export function createView(app: HTMLElement): View {
     bar.append(el('h1', undefined, t(TITLES[next])));
     shell.main.replaceChildren(bar, body);
     if (next === 'overview') {
-      home = mountHome(body, latest, changed);
+      home = mountHome(body, latest, {
+        onChanged: changed,
+        onAddAgent: () => navigate('agents'),
+        onOpenActivity: () => navigate('activity'),
+      });
     } else if (next === 'activity') {
       shell.setBadge(0);
       disposePage = mountActivity(body, markSeen);

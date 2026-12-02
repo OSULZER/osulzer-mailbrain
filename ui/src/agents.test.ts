@@ -285,3 +285,17 @@ test('the HTTP command uses the reported MCP address (a dev build listens on its
   );
   expect(root.textContent).not.toContain('47600');
 });
+
+test('the bridge path is shown permanently with a copy button, not only after creating a key', async () => {
+  vi.mocked(api.getIndexStatus).mockResolvedValue(overview({ stdio_path: 'C:\\App\\mailbrain-mcp-stdio.exe' }));
+  const { root } = await open();
+  expect(root.querySelector('.bridge-path')!.textContent).toBe('C:\\App\\mailbrain-mcp-stdio.exe');
+  expect(button(root, 'Pfad kopieren')).toBeDefined();
+  expect(root.querySelector('.token-panel')).toBeNull();
+});
+
+test('without a bridge the agents page shows the HTTP command with the reported address', async () => {
+  vi.mocked(api.getIndexStatus).mockResolvedValue(overview({ mcp_url: 'http://127.0.0.1:47601/mcp' }));
+  const { root } = await open();
+  expect(root.querySelector('.bridge-path')!.textContent).toContain('mailbrain http://127.0.0.1:47601/mcp');
+});

@@ -1,5 +1,6 @@
 import { api, errorText, type McpClient } from './api';
 import { messageText, t } from './i18n';
+import { createBridgeBox } from './bridge';
 import { button, el, errorLine, formatDateTime, setError } from './dom';
 
 const DEFAULT_URL = 'http://127.0.0.1:47600/mcp';
@@ -39,6 +40,8 @@ export function mountAgents(panel: HTMLElement): () => void {
 
   const address = el('p');
   const addressError = errorLine();
+  // Always shown when the backend reports the bridge, not only after a key was created.
+  const bridge = createBridgeBox();
   const clientsRoot = el('ul', 'clients');
   const noClients = el('p', 'muted', t('agents.none'));
   noClients.hidden = true;
@@ -57,7 +60,7 @@ export function mountAgents(panel: HTMLElement): () => void {
   field.append(label, input);
   form.append(field, add);
 
-  panel.append(address, addressError, clientsRoot, noClients, actionError, tokenRoot, form);
+  panel.append(address, addressError, bridge.root, clientsRoot, noClients, actionError, tokenRoot, form);
 
   function renderClient(c: McpClient): HTMLElement {
     const li = el('li', `client${c.revoked_at !== null ? ' revoked' : ''}`);
@@ -135,6 +138,7 @@ export function mountAgents(panel: HTMLElement): () => void {
       if (disposed) return;
       if (overview.mcp_url) url = overview.mcp_url;
       stdioPath = overview.stdio_path;
+      bridge.set(overview);
       if (overview.mcp_error) {
         address.textContent = '';
         setError(addressError, messageText(overview.mcp_error));

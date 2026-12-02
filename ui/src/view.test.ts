@@ -144,7 +144,8 @@ test('Activity and Agents are pages of their own and load their data when opened
   const app = document.createElement('div');
   createView(app).show([account]);
   await settle();
-  expect(api.listActivity).not.toHaveBeenCalled();
+  // The overview asks for the latest agent actions; the Activity page loads its own list when opened.
+  vi.mocked(api.listActivity).mockClear();
   app.querySelector<HTMLButtonElement>('#nav-activity')!.click();
   await settle();
   expect(api.listActivity).toHaveBeenCalled();
@@ -175,7 +176,7 @@ test('the overview follows index-changed and stops listening when another page o
   const before = unlistenIndex.mock.calls.length;
   prepareSettings();
   app.querySelector<HTMLButtonElement>('#nav-settings')!.click();
-  expect(unlistenIndex.mock.calls.length).toBe(before + 1);
+  expect(unlistenIndex.mock.calls.length).toBe(before + 2); // the status details and the bridge box
 });
 
 const second: AccountStatus = { ...account, account_id: 2, address: 'z@y.at' };
