@@ -104,3 +104,14 @@ test('Web Awesome brand pairs keep 4.5:1 in light and dark', () => {
     expect(contrast(b('60'), bg)).toBeGreaterThanOrEqual(4.5);
   }
 });
+
+test('the wizard callouts and the chosen tile keep 4.5:1 in light and dark', () => {
+  for (const tokens of [light, { ...light, ...dark }]) {
+    for (const kind of ['ok', 'warn', 'err']) {
+      expect(contrast(tokens[`--${kind}-text`], tokens[`--${kind}-bg`]), kind).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(tokens['--nav-on-text'], tokens['--nav-on-bg'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(tokens['--muted'], tokens['--surface'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(tokens['--accent'], tokens['--surface'])).toBeGreaterThanOrEqual(4.5);
+  }
+});

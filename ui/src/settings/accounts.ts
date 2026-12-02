@@ -1,19 +1,19 @@
-import { createAccountForm } from '../account-form';
 import { api, errorText, type AccountStatus } from '../api';
 import { button, el, errorLine, keepFocus, setError } from '../dom';
 import { t } from '../i18n';
 import { removeConfirmText, stateLabel } from '../status';
+import { openAddAccountDialog } from '../wizard';
 import { section } from './controls';
 
 export interface AccountsSection {
   root: HTMLElement;
-  /** Shows these accounts; an open form or confirmation stays as it is. */
+  /** Shows these accounts; an open confirmation stays as it is. */
   update(accounts: AccountStatus[]): void;
 }
 
 /**
  * „Konten verwalten": the accounts with their state, „Entfernen" with an inline confirmation per
- * account, and „Konto hinzufügen", which opens the account form inside the section.
+ * account, and „Konto hinzufügen", which opens the add-account dialog (steps 2 and 3 of the wizard).
  * `onRemoved` / `onAdded` run after the backend confirmed the change.
  */
 export function createAccountsSection(handlers: {
@@ -32,8 +32,6 @@ export function createAccountsSection(handlers: {
   let removeBusy = false;
   /** What the list showed when it was last built; unchanged lists are not rebuilt. */
   let renderedList = '';
-  /** The open account form; kept over list updates so typed input survives. */
-  let form: HTMLElement | null = null;
 
   function removeRow(a: AccountStatus): HTMLElement {
     const li = el('li', 'account-row');
@@ -83,10 +81,8 @@ export function createAccountsSection(handlers: {
       accounts = accounts.filter((a) => a.account_id !== accountId);
       renderList(true);
       handlers.onRemoved(accountId);
-      // The confirmed button is gone with its row: the focus goes to „Konto hinzufügen",
-      // or to the open account form.
-      (footer.querySelector<HTMLElement>('#set-account-add')
-        ?? footer.querySelector<HTMLElement>('#account-provider'))?.focus();
+      // The confirmed button is gone with its row: the focus goes to „Konto hinzufügen".
+      footer.querySelector<HTMLElement>('#set-account-add')?.focus();
     } catch (e) {
       removeBusy = false;
       setError(err, errorText(e));
@@ -105,33 +101,16 @@ export function createAccountsSection(handlers: {
   }
 
   function renderFooter(): void {
-    if (form) {
-      footer.replaceChildren(form);
-      return;
-    }
     const add = button(t('accounts.add'));
     add.id = 'set-account-add';
     add.addEventListener('click', () => {
-      form = createAccountForm(
-        (account) => {
-          form = null;
-          renderFooter();
-          if (!accounts.some((a) => a.account_id === account.account_id)) {
-            accounts = [...accounts, account];
-            renderList();
-          }
-          handlers.onAdded(account);
-        },
-        {
-          onCancel: () => {
-            form = null;
-            renderFooter();
-            document.getElementById('set-account-add')?.focus();
-          },
-        },
-      );
-      renderFooter();
-      form.querySelector<HTMLElement>('#account-provider')?.focus();
+      openAddAccountDialog((account) => {
+        if (!accounts.some((a) => a.account_id === account.account_id)) {
+          accounts = [...accounts, account];
+          renderList();
+        }
+        handlers.onAdded(account);
+      });
     });
     footer.replaceChildren(add);
   }

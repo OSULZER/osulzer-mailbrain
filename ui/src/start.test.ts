@@ -25,7 +25,7 @@ test('an unreadable language still starts the app in the default language', asyn
   expect(getLanguage()).toBe('de');
   expect(api.onStatus).toHaveBeenCalled();
   expect(api.getStatus).toHaveBeenCalled();
-  expect(app.querySelector('form.card')).not.toBeNull();
+  expect(app.querySelector('.wizard')).not.toBeNull();
 });
 
 test('the saved language is applied before the first render', async () => {

@@ -15,6 +15,9 @@ vi.mock('./api', async (importOriginal) => {
   };
 });
 
+const addDialog = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock('./wizard', () => ({ openAddAccountDialog: addDialog.open }));
+
 const { api } = await import('./api');
 const { mountSettings, resetSettingsSelection } = await import('./settings');
 const { removeConfirmText } = await import('./status');
@@ -386,18 +389,6 @@ test('the confirmation names the address; after the removal the focus is on Kont
   expect(document.activeElement).toBe(btn(root, 'Konto hinzufügen'));
 });
 
-test('with the add form open the focus goes to its provider select after a removal', async () => {
-  const { root } = await open();
-  vi.mocked(api.removeAccount).mockResolvedValue(undefined);
-  btn(root, 'Konto hinzufügen').click();
-  btn(root, 'Konto bea@c.at entfernen').click();
-  const yes = btn(manage(root).querySelector<HTMLElement>('.confirm')!, 'Entfernen');
-  yes.focus();
-  yes.click();
-  await settle();
-  expect(document.activeElement).toBe(manage(root).querySelector('#account-provider'));
-});
-
 test('a refused removal shows the error and keeps the account', async () => {
   const { root, onChanged } = await open();
   vi.mocked(api.removeAccount).mockRejectedValue('Konto nicht gefunden.');
@@ -409,48 +400,35 @@ test('a refused removal shows the error and keeps the account', async () => {
   expect(onChanged).not.toHaveBeenCalled();
 });
 
-test('Konto hinzufügen shows the form with Abbrechen', async () => {
-  const { root } = await open();
+test('Konto hinzufügen opens the add-account dialog and changes nothing by itself', async () => {
+  const { root, onChanged } = await open();
   btn(root, 'Konto hinzufügen').click();
-  const form = manage(root).querySelector('form')!;
-  expect(form).not.toBeNull();
-  expect(btn(root, 'Konto hinzufügen')).toBeUndefined();
-  btn(form, 'Abbrechen').click();
+  expect(addDialog.open).toHaveBeenCalledTimes(1);
+  expect(onChanged).not.toHaveBeenCalled();
   expect(manage(root).querySelector('form')).toBeNull();
   expect(btn(root, 'Konto hinzufügen')).toBeDefined();
 });
 
-test('adding an account selects its first page and closes the form', async () => {
+test('an account added in the dialog selects its first page and joins the list', async () => {
   const { root, onChanged } = await open();
   btn(root, 'Konto hinzufügen').click();
-  const form = manage(root).querySelector('form')!;
-  const set = (id: string, v: string) => { form.querySelector<HTMLInputElement>(`#${id}`)!.value = v; };
-  set('account-address', 'neu@d.at');
-  set('account-host', 'imap.d.at');
-  set('account-username', 'neu@d.at');
-  set('account-password', 'geheim');
-  vi.mocked(api.addAccount).mockResolvedValue(acc(9, 'neu@d.at', { sync_state: 'syncing' }));
-  form.dispatchEvent(new Event('submit', { cancelable: true }));
+  const added = addDialog.open.mock.calls[0][0] as (a: AccountStatus) => void;
+  added(acc(9, 'neu@d.at', { sync_state: 'syncing' }));
   await settle();
   expect(onChanged).toHaveBeenCalledTimes(1);
-  expect(root.querySelector('#account-address')).toBeNull();
   expect(current(root)).toBe('set-nav-9-connection');
   expect(heading(root)).toBe('Verbindung & Absender – neu@d.at');
   expect(api.getAccountSettings).toHaveBeenLastCalledWith(9);
   expect(byLabel<HTMLInputElement>(root, 'Anzeigename').value).toBe('Neu');
   await go(root, 9, 'connection');
   root.querySelector<HTMLElement>('#set-nav-accounts')!.click();
-  expect(manage(root).querySelector('form')).toBeNull();
   expect(manage(root).textContent).toContain('neu@d.at');
 });
 
 test('update() refreshes the states in place', async () => {
   const { root, panel } = await open();
-  btn(root, 'Konto hinzufügen').click();
-  manage(root).querySelector<HTMLInputElement>('#account-address')!.value = 'halb@';
   panel.update([acc(7, 'anna@b.at', { sync_state: 'syncing' }), B]);
   expect(manage(root).textContent).toContain('Wird synchronisiert');
-  expect(manage(root).querySelector<HTMLInputElement>('#account-address')!.value).toBe('halb@');
   expect(current(root)).toBe('set-nav-accounts');
 });
 

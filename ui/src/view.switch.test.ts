@@ -150,7 +150,7 @@ test('show on the overview updates it', () => {
   expect(homeUpdate).toHaveBeenCalledWith([account, account]);
 });
 
-test('removing the last account shows the connect form without a sidebar and disposes the mount', () => {
+test('removing the last account shows the wizard without a sidebar and disposes the mount', () => {
   for (const settings of [false, true]) {
     vi.clearAllMocks();
     const app = document.createElement('div');
@@ -158,13 +158,13 @@ test('removing the last account shows the connect form without a sidebar and dis
     view.show([account]);
     if (settings) view.openSettings();
     view.show([]);
-    expect(app.textContent).toContain('Konto verbinden');
+    expect(app.textContent).toContain('Willkommen bei Mailbrain');
     expect(app.querySelector('.sidebar')).toBeNull();
     expect(settings ? settingsDispose : homeDispose).toHaveBeenCalledTimes(1);
-    // Adding an account again starts on the overview.
+    // The account the wizard adds does not end it: the shell comes when the wizard is done.
     view.show([account]);
-    expect(app.querySelector('#home')).not.toBeNull();
-    expect(app.querySelector('.sidebar')).not.toBeNull();
+    expect(app.querySelector('.wizard')).not.toBeNull();
+    expect(app.querySelector('.sidebar')).toBeNull();
   }
 });
 

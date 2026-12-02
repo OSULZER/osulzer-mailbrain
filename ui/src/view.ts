@@ -1,4 +1,3 @@
-import { createAccountForm } from './account-form';
 import { type AccountStatus, api } from './api';
 import { mountActivity } from './activity';
 import { mountAgents } from './agents';
@@ -8,9 +7,10 @@ import { onLanguageChange, t } from './i18n';
 import type { Key } from './i18n/de';
 import { mountSettings, type SettingsPageId, type SettingsPanel } from './settings';
 import { mountShell, type Shell, type ShellPage } from './shell';
+import { mountWizard } from './wizard';
 
 export interface View {
-  /** Shows the connect form without accounts, else the shell with the current page. */
+  /** Shows the first-start wizard without accounts, else the shell with the current page. */
   show(accounts: AccountStatus[]): void;
   /** Loads the current status from the backend and shows it. */
   refresh(): Promise<void>;
@@ -22,7 +22,7 @@ export interface View {
   rerender(): void;
 }
 
-type Page = 'connect' | ShellPage;
+type Page = 'wizard' | ShellPage;
 
 const TITLES: Record<ShellPage, Key> = {
   overview: 'shell.nav_overview',
@@ -31,7 +31,7 @@ const TITLES: Record<ShellPage, Key> = {
   settings: 'shell.nav_settings',
 };
 
-/** Switches `app` between the connect form (no account) and the shell with its pages. */
+/** Switches `app` between the first-start wizard (no account) and the shell with its pages. */
 export function createView(app: HTMLElement): View {
   let page: Page | null = null;
   let shell: Shell | null = null;
@@ -39,6 +39,7 @@ export function createView(app: HTMLElement): View {
   let home: Home | null = null;
   let settings: SettingsPanel | null = null;
   let disposePage: (() => void) | null = null;
+  let disposeWizard: (() => void) | null = null;
   /** The settings page left last; reopening Settings continues there. */
   let settingsPage: SettingsPageId | undefined;
   let latest: AccountStatus[] = [];
@@ -65,6 +66,8 @@ export function createView(app: HTMLElement): View {
     home = null;
     settings = null;
     disposePage = null;
+    disposeWizard?.();
+    disposeWizard = null;
     shell?.main.replaceChildren();
     page = null;
   }
@@ -151,32 +154,37 @@ export function createView(app: HTMLElement): View {
     latest = accounts;
     if (accounts.length === 0) {
       // Drawn whenever it is not shown yet (also over an error paragraph); kept while typing.
-      if (page !== 'connect') {
+      if (page !== 'wizard') {
         unmountPage();
         dropShell();
-        page = 'connect';
-        const wrap = el('div', 'connect-page');
-        const bar = el('header', 'app-header');
-        bar.append(el('h1', undefined, 'OSULZER Mailbrain'));
-        wrap.append(bar, createAccountForm(() => changed()));
+        page = 'wizard';
+        const wrap = el('div', 'wizard-page');
         app.replaceChildren(wrap);
+        disposeWizard = mountWizard(wrap, wizardDone);
       }
       return;
     }
-    // With at least one account the connect form is only offered inside the settings.
-    if (page === null || page === 'connect') {
+    // The wizard adds the account in its third step but goes on with indexing and the agent; the
+    // shell appears when it is finished.
+    if (page === 'wizard') return;
+    if (page === null) {
       ensureShell();
       showPage('overview');
     } else if (page === 'overview') home?.update(accounts);
     else if (page === 'settings') settings?.update(accounts);
   }
 
-  /** Draws the connect form or the current page again with the texts of the current language. */
+  /** The wizard is finished or skipped: the shell with the overview. */
+  function wizardDone(): void {
+    unmountPage();
+    // The account the wizard added may not have reached `latest` yet: then ask the backend.
+    if (latest.length > 0) show(latest);
+    else changed();
+  }
+
+  /** Draws the current page again with the texts of the current language (the wizard does that itself). */
   function rerender(): void {
-    if (page === 'connect') {
-      page = null;
-      show(latest);
-    } else if (page !== null) {
+    if (page !== null && page !== 'wizard') {
       showPage(page);
     }
   }
