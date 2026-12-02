@@ -1,18 +1,11 @@
 import { api, errorText, type McpClient } from './api';
 import { messageText, t } from './i18n';
-import { createBridgeBox } from './bridge';
+import { claudeCodeCommand, createBridgeBox } from './bridge';
 import { button, el, errorLine, formatDateTime, setError } from './dom';
 
 const DEFAULT_URL = 'http://127.0.0.1:47600/mcp';
 
-/**
- * The Claude Code command: through the installed stdio bridge when its path is known (it survives
- * restarts of the app and starts it), else (dev build) straight over HTTP.
- */
-export function claudeCodeCommand(url: string, token: string, stdioPath: string | null = null): string {
-  if (stdioPath !== null) return `claude mcp add mailbrain --env MAILBRAIN_TOKEN=${token} -- "${stdioPath}"`;
-  return `claude mcp add --transport http mailbrain ${url} --header "Authorization: Bearer ${token}"`;
-}
+export { claudeCodeCommand };
 
 export function stdioConfig(token: string, path: string | null = null): string {
   return JSON.stringify(

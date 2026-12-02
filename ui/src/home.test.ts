@@ -80,14 +80,15 @@ test('one card per account with its badge: up to date, indexing NN %, error', as
   ]);
   const cards = [...root.querySelectorAll('.home-accounts > article')];
   expect(cards).toHaveLength(3);
-  const badge = (i: number) => cards[i]!.querySelector<HTMLElement>('.badge')!;
+  const badge = (i: number) => cards[i]!.querySelector<HTMLElement>('wa-badge')!;
   expect(badge(0).textContent).toBe('Up to date');
-  expect(badge(0).dataset.tone).toBe('ok');
+  expect(badge(0).getAttribute('variant')).toBe('success');
   expect(badge(1).textContent).toBe('Indexing 68 %');
-  expect(badge(1).dataset.tone).toBe('run');
-  expect(cards[1]!.querySelector('progress')!.value).toBe(68);
+  expect(badge(1).getAttribute('variant')).toBe('brand');
+  expect(cards[1]!.querySelector('wa-progress-bar')!.getAttribute('value')).toBe('68');
+  expect(cards[1]!.querySelector('wa-progress-bar')!.getAttribute('label')).toContain('anna@example.org');
   expect(badge(2).textContent).toBe('Sign-in failed');
-  expect(badge(2).dataset.tone).toBe('bad');
+  expect(badge(2).getAttribute('variant')).toBe('danger');
   expect(cards[0]!.querySelector('h2')!.textContent).toBe('office@musterfirma.example.com');
 });
 
@@ -98,8 +99,8 @@ test('a card shows the counts and the last fetch; an uncounted mailbox is indete
   ]);
   const cards = [...root.querySelectorAll('.home-accounts > article')];
   expect(cards[0]!.querySelector('p')!.textContent).toBe('12,480 emails · 3,910 attachments · fetched 2 min ago');
-  expect(cards[1]!.querySelector('.badge')!.textContent).toBe('Syncing');
-  expect(cards[1]!.querySelector('progress')!.hasAttribute('value')).toBe(false);
+  expect(cards[1]!.querySelector('wa-badge')!.textContent).toBe('Syncing');
+  expect(cards[1]!.querySelector('wa-progress-bar')!.hasAttribute('indeterminate')).toBe(true);
 });
 
 test('update redraws the cards and passes the snapshot to the details', async () => {

@@ -13,12 +13,6 @@
   --success: #1b6e3a;
   --nav-on-bg: #fdeef5;
   --nav-on-text: #b01c63;
-  --ok-bg: #e3f4ea;
-  --ok-text: #1b6e3a;
-  --run-bg: #e4edf9;
-  --run-text: #1f5499;
-  --bad-bg: #fbe9e7;
-  --bad-text: #b3261e;
   --font-body: Inter, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
 
   /* Web Awesome: brand ramp built on --primary (hex steps, contrast checked in style.test.ts) */
@@ -62,13 +56,7 @@
     --success: #6fcf97;
     --nav-on-bg: #3a1a2b;
     --nav-on-text: #f1b5d2;
-    --ok-bg: #1f3a2b;
-    --ok-text: #6fcf97;
-    --run-bg: #1f2f4a;
-    --run-text: #9bbdf0;
-    --bad-bg: #4a2220;
-    --bad-text: #ff8a80;
-  }
+              }
 }
 
 * { box-sizing: border-box; }
@@ -218,11 +206,7 @@ dialog .actions { margin-top: 16px; }
 .home-accounts:empty { display: none; }
 .home-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .home-cols > .card { min-width: 0; }
-.overview-account progress { width: 100%; }
-.badge { font-size: 0.8rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
-.badge[data-tone="ok"] { background: var(--ok-bg); color: var(--ok-text); }
-.badge[data-tone="run"] { background: var(--run-bg); color: var(--run-text); }
-.badge[data-tone="bad"] { background: var(--bad-bg); color: var(--bad-text); }
+.overview-account wa-progress-bar { width: 100%; }
 .latest-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .latest-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .latest-body { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
@@ -377,7 +361,6 @@ dialog .actions { margin-top: 16px; }
 .plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .sig { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .sig-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
-.badge { font-size: 0.8rem; color: var(--accent-text); background: var(--accent); border-radius: 999px; padding: 0 8px; }
 .recipient { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .recipient-entry { overflow-wrap: anywhere; }
 .smtp-section { display: flex; flex-direction: column; gap: 12px; }

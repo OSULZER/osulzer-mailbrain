@@ -2,9 +2,13 @@ import type { UiMessage } from './api';
 import { button, el } from './dom';
 import { messageText, t } from './i18n';
 
-/** The Claude Code command over HTTP; the key is the one created on the Agents page. */
-export function httpCommand(url: string): string {
-  return `claude mcp add --transport http mailbrain ${url} --header "Authorization: Bearer ${t('bridge.key_placeholder')}"`;
+/**
+ * The Claude Code command: through the installed stdio bridge when its path is known (it survives
+ * restarts of the app and starts it), else (dev build) straight over HTTP.
+ */
+export function claudeCodeCommand(url: string, token: string, stdioPath: string | null = null): string {
+  if (stdioPath !== null) return `claude mcp add mailbrain --env MAILBRAIN_TOKEN=${token} -- "${stdioPath}"`;
+  return `claude mcp add --transport http mailbrain ${url} --header "Authorization: Bearer ${token}"`;
 }
 
 export interface BridgeBox {
@@ -54,7 +58,7 @@ export function createBridgeBox(): BridgeBox {
       label.textContent = t('bridge.stdio');
       copyButton.textContent = t('bridge.copy_path');
     } else if (state.mcp_url !== null && state.mcp_error === null) {
-      text = httpCommand(state.mcp_url);
+      text = claudeCodeCommand(state.mcp_url, t('bridge.key_placeholder'));
       label.textContent = t('bridge.http');
       copyButton.textContent = t('agents.copy_command');
     } else {

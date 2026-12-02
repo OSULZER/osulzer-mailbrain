@@ -24,17 +24,17 @@ export interface Home {
 /** How many agent actions the overview lists. */
 export const LATEST_COUNT = 3;
 
-type Tone = 'ok' | 'run' | 'bad';
+type Tone = 'success' | 'brand' | 'danger';
 
 /** The badge of an account: up to date, indexing with its percentage, or the failed state. */
 export function accountBadge(s: AccountStatus): { text: string; tone: Tone } {
-  if (s.sync_state === 'error' || s.sync_state === 'auth_failed') return { text: stateLabel(s), tone: 'bad' };
+  if (s.sync_state === 'error' || s.sync_state === 'auth_failed') return { text: stateLabel(s), tone: 'danger' };
   if (s.sync_state === 'syncing') {
     return isIndeterminate(s)
-      ? { text: stateLabel(s), tone: 'run' }
-      : { text: t('home.badge_indexing', { n: progressPercent(s) }), tone: 'run' };
+      ? { text: stateLabel(s), tone: 'brand' }
+      : { text: t('home.badge_indexing', { n: progressPercent(s) }), tone: 'brand' };
   }
-  return { text: stateLabel(s), tone: 'ok' };
+  return { text: stateLabel(s), tone: 'success' };
 }
 
 function accountCard(s: AccountStatus): HTMLElement {
@@ -44,8 +44,9 @@ function accountCard(s: AccountStatus): HTMLElement {
   title.id = `overview-account-${s.account_id}`;
   card.setAttribute('aria-labelledby', title.id);
   const badge = accountBadge(s);
-  const tag = el('span', 'badge', badge.text);
-  tag.dataset.tone = badge.tone;
+  // wa-badge: the text is the visible label, the variant gives the colour.
+  const tag = el('wa-badge', undefined, badge.text);
+  tag.setAttribute('variant', badge.tone);
   head.append(title, tag);
 
   const counts = [mailCount(s.total_messages)];
@@ -53,13 +54,13 @@ function accountCard(s: AccountStatus): HTMLElement {
   counts.push(t('home.fetched', { when: lastSyncLabel(s, Math.floor(Date.now() / 1000)) }));
   const meta = el('p', 'muted', counts.join(' · '));
 
-  const bar = el('progress');
-  bar.max = 100;
-  bar.setAttribute('aria-label', t('status.progress_aria', { address: s.address }));
-  // Without a value attribute the bar is indeterminate (the mailbox is not counted yet).
-  if (!isIndeterminate(s)) bar.value = progressPercent(s);
+  const bar = el('wa-progress-bar');
+  bar.setAttribute('label', t('status.progress_aria', { address: s.address }));
+  // Indeterminate while the mailbox is not counted yet.
+  if (isIndeterminate(s)) bar.setAttribute('indeterminate', '');
+  else bar.setAttribute('value', String(progressPercent(s)));
   card.append(head, meta, bar);
-  if (s.last_error && badge.tone === 'bad') {
+  if (s.last_error && badge.tone === 'danger') {
     const err = el('p', 'error', messageText(s.last_error));
     err.setAttribute('role', 'alert');
     card.append(err);

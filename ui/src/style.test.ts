@@ -104,11 +104,3 @@ test('Web Awesome brand pairs keep 4.5:1 in light and dark', () => {
     expect(contrast(b('60'), bg)).toBeGreaterThanOrEqual(4.5);
   }
 });
-
-test('overview badges are readable in both themes', () => {
-  for (const theme of [light, dark]) {
-    for (const tone of ['ok', 'run', 'bad']) {
-      expect(contrast(theme[`--${tone}-text`], theme[`--${tone}-bg`])).toBeGreaterThanOrEqual(4.5);
-    }
-  }
-});
