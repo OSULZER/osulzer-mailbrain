@@ -428,6 +428,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::add_account,
+            commands::check_account,
             commands::remove_account,
             commands::update_password,
             commands::get_status,

@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "allow-add-account",
+    "allow-check-account",
     "allow-remove-account",
     "allow-update-password",
     "allow-get-status",

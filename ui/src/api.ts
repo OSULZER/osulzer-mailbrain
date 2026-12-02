@@ -38,6 +38,15 @@ export interface AddAccountInput {
   smtp_security?: SmtpSecurity;
 }
 
+export type SmtpCheck = 'ok' | 'failed' | 'not_configured';
+
+/** Mirrors `AccountCheck` in src-tauri/src/commands.rs: the result of testing an account without saving it. */
+export interface AccountCheck {
+  folders: number;
+  inbox_messages: number;
+  smtp: SmtpCheck;
+}
+
 export type SmtpSecurity = 'tls' | 'starttls' | 'plain';
 
 export interface SmtpSettings {
@@ -312,6 +321,7 @@ export interface LlmSettings {
 // Tauri 2 camelCases the top-level command arguments (account_id -> accountId); the fields
 // inside the `input` struct keep their serde names.
 export const api = {
+  checkAccount: (input: AddAccountInput) => invoke<AccountCheck>('check_account', { input }),
   addAccount: (input: AddAccountInput) => invoke<AccountStatus>('add_account', { input }),
   removeAccount: (id: number) => invoke<void>('remove_account', { accountId: id }),
   updatePassword: (id: number, password: string) =>
