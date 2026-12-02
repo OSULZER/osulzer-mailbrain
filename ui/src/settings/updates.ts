@@ -2,7 +2,7 @@ import { api, errorText, type UpdateStatus } from '../api';
 import { button, el, errorLine, formatDateTime, setError } from '../dom';
 import { messageText, t } from '../i18n';
 import { createInstaller } from '../update-banner';
-import { section } from './controls';
+import { section, switchControl } from './controls';
 import type { SettingsPage } from './app';
 
 /** Updates: the version, the automatic check switch, "check now" and what the last check found. */
@@ -13,18 +13,14 @@ export function createUpdateSettings(): SettingsPage {
   const err = errorLine();
   const sec = section(t('updates.title'), 'set-updates-title');
   const current = el('p');
-  const row = el('label', 'radio');
-  const box = el('input');
-  box.type = 'checkbox';
-  box.id = 'set-update-check';
-  row.append(box, el('span', undefined, t('updates.auto')));
+  const box = switchControl('set-update-check', t('updates.auto'));
   const check = button(t('updates.check_now'));
   check.id = 'update-check-now';
   const result = el('p');
   result.setAttribute('role', 'status');
   const actions = el('div');
   const installer = createInstaller(() => show());
-  sec.append(current, row, check, result, actions, err);
+  sec.append(current, box, check, result, actions, err);
   root.append(sec);
 
   function show(): void {
