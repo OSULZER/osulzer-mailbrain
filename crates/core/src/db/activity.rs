@@ -54,6 +54,9 @@ pub struct NewActivity<'a> {
 /// sentinel say "Benutzer".
 pub const CLIENT_USER: &str = "";
 
+/// `client_name` of rows the app writes itself (style generation); not an agent's action.
+pub const CLIENT_APP: &str = "Mailbrain";
+
 pub const PARAMS_MAX: usize = 2000;
 pub const RESULT_MAX: usize = 300;
 
@@ -244,13 +247,13 @@ pub fn list(
     Ok(rows.into_iter().map(|(e, _)| e).collect())
 }
 
-/// How many actions of agents (rows with a client name, not the user's own) are newer than
+/// How many actions of agents (rows with a client name, not the user's or the app's own) are newer than
 /// `seen_id`; `None` counts all of them.
 pub fn count_agent_since(c: &Connection, seen_id: Option<i64>) -> Result<u32> {
     let n: i64 = c.query_row(
         "SELECT COUNT(*) FROM activity_log
-         WHERE id > ?1 AND client_name NOT IN (?2, 'Benutzer')",
-        rusqlite::params![seen_id.unwrap_or(0), CLIENT_USER],
+         WHERE id > ?1 AND client_name NOT IN (?2, ?3, 'Benutzer')",
+        rusqlite::params![seen_id.unwrap_or(0), CLIENT_USER, CLIENT_APP],
         |r| r.get(0),
     )?;
     Ok(u32::try_from(n).unwrap_or(u32::MAX))
@@ -320,7 +323,7 @@ mod tests {
             .write(|tx| {
                 let a = append(tx, &write_act(NOW, "move_email", &none, None))?;
                 let b = append(tx, &write_act(NOW, "set_flags", &none, None))?;
-                for name in [CLIENT_USER, "Benutzer"] {
+                for name in [CLIENT_USER, CLIENT_APP, "Benutzer"] {
                     append(
                         tx,
                         &NewActivity {
