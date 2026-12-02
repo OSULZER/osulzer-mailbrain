@@ -2,3 +2,8 @@
 [env]
 PROTOC = { value = 'tools/protoc/bin/protoc.exe', relative = true }
 PROTOC_INCLUDE = { value = 'tools/protoc/include', relative = true }
+
+# ONNX Runtime's CoreML code uses @available, which needs ___isPlatformVersionAtLeast from
+# clang's compiler-rt; rustc links without default libraries, so ask clang for the runtime.
+[target.aarch64-apple-darwin]
+rustflags = ["-Clink-arg=-fapple-link-rtlib"]
