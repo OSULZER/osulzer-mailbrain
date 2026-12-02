@@ -12,7 +12,7 @@ chrome --headless=new --hide-scrollbars --window-size=1280,640 --force-device-sc
   `--virtual-time-budget` gives them time to load.
 - On Windows Chrome is `"C:\Program Files\Google\Chrome\Application\chrome.exe"`; some builds want an
   absolute `file:///` URL for `hero.html` and an absolute `--screenshot` path.
-- `app-search.png` is the real UI rendered with invented demo data (see `demo/README.md`).
+- `app-overview.png` is the real UI rendered with invented demo data (see `demo/README.md`).
 - The "Claude Code" card shows mails from the same demo data (`demo/demo-data.ts`).
 - `icon.png` is `src-tauri/icons/icon.png`; `osulzer-logo.png` is the OSULZER wordmark from the
   imageoptimizer hero.

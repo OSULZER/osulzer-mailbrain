@@ -3,7 +3,7 @@
 type DemoView = string;
 
 const params = new URLSearchParams(location.search);
-const view = (params.get('view') ?? 'search') as DemoView;
+const view = (params.get('view') ?? 'overview') as DemoView;
 
 /** Resolves with the first element matching `selector` (polled, so it works under virtual time). */
 function waitFor<T extends Element>(selector: string, timeoutMs = 2500): Promise<T> {
@@ -66,6 +66,7 @@ async function wizard(step: string): Promise<void> {
   setValue('input[type="password"]', 'demo-only');
   await clickText('Test connection');
   await waitFor('.wizard-alert.ok:not([hidden])');
+  if (step === 'signin-ok') return;
   await clickText('Next');
   await waitFor('.wizard-index');
   if (step === 'index') return;
@@ -86,7 +87,6 @@ async function drive(): Promise<void> {
       await sleep(400);
       break;
     case 'activity':
-    case 'search':
       // The newest entry is the reply draft to the quote request; its mail opens above the log.
       await click('#nav-activity');
       await click('.entries .entry-open');

@@ -24,10 +24,11 @@ let SCALE = 2;
 
 /** name, view (`?view=` of entry.ts), CSS size of the window, output path. */
 const SHOTS = [
-  { name: 'app-search', view: 'search', width: 1100, height: 700, out: join(imagesDir, 'hero-source/app-search.png') },
-  { name: 'screenshot-activity', view: 'search', width: 1280, height: 800, out: join(imagesDir, 'screenshot-activity.png') },
+  { name: 'app-overview', view: 'overview', width: 1100, height: 700, out: join(imagesDir, 'hero-source/app-overview.png') },
+  { name: 'screenshot-overview', view: 'overview', width: 1280, height: 800, out: join(imagesDir, 'screenshot-overview.png') },
   { name: 'screenshot-agents', view: 'agents', width: 1280, height: 800, out: join(imagesDir, 'screenshot-agents.png') },
   { name: 'screenshot-writing-style', view: 'style', width: 1280, height: 800, out: join(imagesDir, 'screenshot-writing-style.png') },
+  { name: 'screenshot-wizard', view: 'wizard-signin-ok', query: '&accounts=0', width: 1280, height: 800, out: join(imagesDir, 'screenshot-wizard.png') },
 ];
 
 /** Layout check (not the README shots): every page of the UI in light and dark, `shoot.mjs --check <dir>`. */
