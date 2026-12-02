@@ -86,7 +86,7 @@ In der Seitenleiste unter **Agents** einen Namen eingeben und **Agent hinzufüge
 zeigt den Zugangsschlüssel einmal an, zusammen mit der fertigen Einrichtung zum Kopieren. Jeder Agent
 bekommt einen eigenen Schlüssel, den du dort jederzeit entziehen kannst.
 
-<img src="docs/images/screenshot-agents.png" width="800" alt="Seite Agents mit neuem Schlüssel, dem Befehl für Claude Code und dem JSON für andere Clients">
+<img src="docs/images/screenshot-agents.png" width="800" alt="Seite Agents nach dem Hinzufügen eines Agents: der einmal angezeigte Zugangsschlüssel, der Befehl für Claude Code mit Schaltfläche zum Kopieren und das JSON für andere Clients mit Schaltfläche zum Kopieren">
 
 **Empfohlen: die stdio-Brücke** `mailbrain-mcp-stdio`, die mit der App installiert wird. Sie übersteht
 Neustarts und startet Mailbrain, wenn es nicht läuft. Claude Code (die App zeigt den vollen Pfad):

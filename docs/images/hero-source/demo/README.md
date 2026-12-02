@@ -17,7 +17,7 @@ Output (dark, 2x device pixels):
 | --- | --- | --- |
 | `docs/images/hero-source/app-overview.png` | Overview page (for the hero) | 1100×700 |
 | `docs/images/screenshot-overview.png` | the same view, wider | 1280×800 |
-| `docs/images/screenshot-agents.png` | Agents page right after "Add agent", stdio snippet visible | 1280×800 |
+| `docs/images/screenshot-agents.png` | Agents page right after "Add agent", scrolled so the key, the Claude Code command and the JSON are fully in frame | 1280×800 |
 | `docs/images/screenshot-writing-style.png` | Settings → Writing style | 1280×800 |
 | `docs/images/screenshot-wizard.png` | first-start wizard, step "Sign in" after a successful connection test | 1280×800 |
 

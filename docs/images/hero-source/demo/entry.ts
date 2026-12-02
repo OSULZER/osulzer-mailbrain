@@ -99,6 +99,10 @@ async function drive(): Promise<void> {
       input.form!.requestSubmit();
       await waitFor('.token-panel .snippet');
       await waitFor('.clients .client + .client');
+      // Scroll so the new key and its setup (command, JSON) are in the frame, not cut through a button.
+      document.querySelector('.token-panel')!.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, -12);
+      await sleep(200);
       break;
     }
     case 'agents-empty':

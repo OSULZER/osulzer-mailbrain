@@ -81,7 +81,7 @@ Under **Agents** in the sidebar, enter a name and click **Add agent**. Mailbrain
 key once, together with the ready-to-copy setup. Each agent gets its own key, which you can revoke
 there at any time.
 
-<img src="docs/images/screenshot-agents.png" width="800" alt="Agents page with a new key, the Claude Code command and the JSON for other clients">
+<img src="docs/images/screenshot-agents.png" width="800" alt="Agents page after adding an agent: the access key shown once, the Claude Code command with a Copy command button, and the JSON for other clients with a Copy JSON button">
 
 **Recommended: the stdio bridge** `mailbrain-mcp-stdio`, which is installed with the app. It survives
 restarts and starts Mailbrain when it is not running. Claude Code (the app shows the full path):
