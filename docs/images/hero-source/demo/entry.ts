@@ -1,9 +1,9 @@
 // Demo entry: picks a view with `?view=`, starts the real app (ui/src/main.ts) against the fakes
 // and clicks through to that view. Only for the screenshots; nothing in ui/src imports this.
-type DemoView = 'search' | 'agents' | 'style' | 'startup';
+type DemoView = string;
 
 const params = new URLSearchParams(location.search);
-const view = (params.get('view') ?? 'search') as DemoView;
+const view = (params.get('view') ?? 'overview') as DemoView;
 
 /** Resolves with the first element matching `selector` (polled, so it works under virtual time). */
 function waitFor<T extends Element>(selector: string, timeoutMs = 2500): Promise<T> {
@@ -33,35 +33,112 @@ function done(error?: unknown): void {
   document.documentElement.dataset.demoReady = 'true';
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** Clicks the button whose text is `text` (the wizard's buttons have no ids). */
+async function clickText(text: string): Promise<void> {
+  const deadline = Date.now() + 2500;
+  for (;;) {
+    const found = [...document.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent === text && !(b as HTMLButtonElement).disabled);
+    if (found) return found.click();
+    if (Date.now() > deadline) throw new Error(`[demo] button "${text}" did not appear`);
+    await sleep(20);
+  }
+}
+
+function setValue(selector: string, value: string): void {
+  const input = document.querySelector<HTMLInputElement>(selector)!;
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** The first-start wizard up to `step` (needs `?accounts=0`, which shoot.mjs adds for wizard-* views). */
+async function wizard(step: string): Promise<void> {
+  await waitFor('.wizard-card');
+  if (step === 'language') return;
+  await clickText('Next');
+  if (step === 'provider') return;
+  await click('.wizard-tile[data-provider="gmail"]');
+  await clickText('Next');
+  await waitFor('#wizard-address');
+  if (step === 'signin') return;
+  setValue('#wizard-address', 'office@musterfirma.example.com');
+  setValue('input[type="password"]', 'demo-only');
+  await clickText('Test connection');
+  await waitFor('.wizard-alert.ok:not([hidden])');
+  if (step === 'signin-ok') return;
+  await clickText('Next');
+  await waitFor('.wizard-index');
+  if (step === 'index') return;
+  await clickText('Next');
+  await waitFor('.wizard-agent');
+}
+
 async function drive(): Promise<void> {
   switch (view) {
-    case 'search':
+    case 'overview':
+      await waitFor('.home-accounts .card');
+      break;
+    case 'details':
+      // The collapsible sync and index details of the overview, with the remove dialog open.
+      (await waitFor<HTMLDetailsElement>('.home-details')).open = true;
+      await waitFor('.home-status progress, .home-status wa-progress-bar');
+      document.querySelector<HTMLElement>('.home-status .actions button.danger')?.click();
+      await sleep(400);
+      break;
+    case 'activity':
       // The newest entry is the reply draft to the quote request; its mail opens above the log.
-      await click('.home-activity .entry-open');
+      await click('#nav-activity');
+      await click('.entries .entry-open');
       await waitFor('.mail-panel .mail-text');
       break;
     case 'agents': {
+      await click('#nav-agents');
       const input = await waitFor<HTMLInputElement>('#agent-name');
-      // The address line comes from get_index_status; the stdio hint needs its `stdio_path`.
-      await waitFor('.home-agents p:not(:empty)');
       input.value = 'Cursor';
       input.form!.requestSubmit();
       await waitFor('.token-panel .snippet');
       await waitFor('.clients .client + .client');
-      // The agents section sits below the status cards; the shot starts at its top.
-      window.scrollTo(0, document.querySelector<HTMLElement>('.home-agents')!.getBoundingClientRect().top + window.scrollY - 24);
+      // Scroll so the new key and its setup (command, JSON) are in the frame, not cut through a button.
+      document.querySelector('.token-panel')!.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, -12);
+      await sleep(200);
       break;
     }
+    case 'agents-empty':
+      await click('#nav-agents');
+      await waitFor('#agent-name');
+      break;
     case 'style':
-      await click('#open-settings');
+      await click('#nav-settings');
       await click('#set-nav-1-style');
       await waitFor('#set-style-formal');
       break;
     case 'startup':
-      await click('#open-settings');
+      await click('#nav-settings');
       await click('#set-nav-startup');
-      await waitFor('#set-autostart:not([disabled])');
+      await waitFor('#set-autostart');
       break;
+    case 'add-account':
+      await click('#nav-settings');
+      await click('#set-nav-accounts');
+      await clickText('Add account');
+      await waitFor('.add-account-dialog');
+      await sleep(400);
+      break;
+    default:
+      if (view.startsWith('settings-')) {
+        // `settings-<id of the nav entry after "set-nav-">`, e.g. settings-llm or settings-1-rights.
+        await click('#nav-settings');
+        await click(`#set-nav-${view.slice('settings-'.length)}`);
+        await sleep(300);
+      } else if (view.startsWith('wizard-')) {
+        await wizard(view.slice('wizard-'.length));
+      } else if (view !== 'update' && view !== 'dev') {
+        throw new Error(`[demo] unknown view "${view}"`);
+      } else {
+        await waitFor('.update-banner, .dev-banner');
+      }
   }
 }
 

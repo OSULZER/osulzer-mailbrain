@@ -274,3 +274,46 @@ test('agent texts are English after switching the language', async () => {
   expect(button(root, 'Revoke access')).toBeTruthy();
   expect(root.textContent).toContain('never used');
 });
+
+test('the HTTP command uses the reported MCP address (a dev build listens on its own port)', async () => {
+  vi.mocked(api.getIndexStatus).mockResolvedValue(overview({ mcp_url: 'http://127.0.0.1:47601/mcp' }));
+  const { root } = await open();
+  await create(root);
+  const snippets = [...root.querySelectorAll('pre')].map((p) => p.textContent);
+  expect(snippets).toContain(
+    `claude mcp add --transport http mailbrain http://127.0.0.1:47601/mcp --header "Authorization: Bearer ${TOKEN}"`,
+  );
+  expect(root.textContent).not.toContain('47600');
+});
+
+test('the bridge path is shown permanently with a copy button, not only after creating a key', async () => {
+  vi.mocked(api.getIndexStatus).mockResolvedValue(overview({ stdio_path: 'C:\\App\\mailbrain-mcp-stdio.exe' }));
+  const { root } = await open();
+  expect(root.querySelector('.bridge-path')!.textContent).toBe('C:\\App\\mailbrain-mcp-stdio.exe');
+  expect(button(root, 'Pfad kopieren')).toBeDefined();
+  expect(root.querySelector('.token-panel')).toBeNull();
+});
+
+test('without a bridge the agents page shows the HTTP command with the reported address', async () => {
+  vi.mocked(api.getIndexStatus).mockResolvedValue(overview({ mcp_url: 'http://127.0.0.1:47601/mcp' }));
+  const { root } = await open();
+  expect(root.querySelector('.bridge-path')!.textContent).toContain('mailbrain http://127.0.0.1:47601/mcp');
+});
+
+test('a dev server on another port is passed to the stdio bridge in the command and the JSON', async () => {
+  const { claudeCodeCommand, stdioConfig } = await import('./agents');
+  const path = 'C:\dev\mailbrain-mcp-stdio.exe';
+  const dev = 'http://127.0.0.1:47601/mcp';
+  expect(claudeCodeCommand(dev, TOKEN, path)).toBe(
+    `claude mcp add mailbrain --env MAILBRAIN_TOKEN=${TOKEN} --env MAILBRAIN_URL=${dev} -- "${path}"`,
+  );
+  expect(JSON.parse(stdioConfig(TOKEN, path, dev)).mcpServers.mailbrain.env).toEqual({
+    MAILBRAIN_TOKEN: TOKEN,
+    MAILBRAIN_URL: dev,
+  });
+  // The release port is the bridge's default: no variable.
+  const release = 'http://127.0.0.1:47600/mcp';
+  expect(claudeCodeCommand(release, TOKEN, path)).not.toContain('MAILBRAIN_URL');
+  expect(JSON.parse(stdioConfig(TOKEN, path, release)).mcpServers.mailbrain.env).toEqual({ MAILBRAIN_TOKEN: TOKEN });
+  expect(claudeCodeCommand(null, TOKEN, path)).not.toContain('MAILBRAIN_URL');
+});

@@ -27,6 +27,8 @@ mod tools;
 pub use tools::is_write_tool;
 
 pub const DEFAULT_PORT: u16 = 47600;
+/// Port of debug builds, so a dev app runs next to the installed release.
+pub const DEV_PORT: u16 = 47601;
 pub const PATH: &str = "/mcp";
 
 /// The `initialize` instructions of the server and of the stdio bridge.
@@ -119,5 +121,16 @@ impl McpServer {
 impl Drop for McpServer {
     fn drop(&mut self) {
         self.cancel.cancel();
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn default_port_is_unchanged() {
+        assert_eq!(DEFAULT_PORT, 47600);
+        assert_eq!(DEV_PORT, 47601);
     }
 }

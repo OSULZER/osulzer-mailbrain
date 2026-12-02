@@ -10,7 +10,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_imap::error::Error as ImapError;
-use async_imap::imap_proto::{Outcome, Response, Status};
+use async_imap::imap_proto::{MailboxDatum, Outcome, Response, Status, StatusAttribute};
 use async_imap::{Client, Session};
 use rustls::pki_types::ServerName;
 use rustls::ClientConfig;
@@ -124,6 +124,13 @@ impl AsyncWrite for Transport {
             Transport::Tls(s) => Pin::new(s).poll_shutdown(cx),
         }
     }
+}
+
+/// What a connection test reports about an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImapOverview {
+    pub folders: u32,
+    pub inbox_messages: u32,
 }
 
 pub struct ImapSource {
@@ -350,6 +357,28 @@ impl ImapSource {
 
     pub async fn logout(mut self) {
         let _ = tokio::time::timeout(TIMEOUT, self.session.logout()).await;
+    }
+
+    /// Connection test: the number of selectable folders and the message count of INBOX
+    /// (one `STATUS`, no per-folder counts: fast even on large Gmail accounts).
+    pub async fn overview(&mut self) -> Result<ImapOverview, SyncError> {
+        let folders = self.list_folders().await?;
+        let rows = self
+            .run_or_reconnect("STATUS INBOX (MESSAGES)", |r| match r {
+                Response::MailboxData(MailboxDatum::Status { status, .. }) => {
+                    status.iter().find_map(|a| match a {
+                        StatusAttribute::Messages(n) => Some(*n),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            })
+            .await?;
+        Ok(ImapOverview {
+            folders: u32::try_from(folders.iter().filter(|f| f.selectable).count())
+                .unwrap_or(u32::MAX),
+            inbox_messages: rows.first().copied().unwrap_or(0),
+        })
     }
 
     /// Replaces a dead session by a new one and re-examines the current folder.

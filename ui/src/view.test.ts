@@ -16,6 +16,8 @@ vi.mock('./api', async (importOriginal) => {
       onIndex: vi.fn(),
       listActivity: vi.fn(),
       onActivity: vi.fn(),
+      getActivityUnseen: vi.fn(),
+      markActivitySeen: vi.fn(),
       listMcpClients: vi.fn(),
       getAccountSettings: vi.fn(),
       getAttachmentSettings: vi.fn(),
@@ -62,20 +64,18 @@ beforeEach(() => {
   vi.mocked(api.listActivity).mockResolvedValue([]);
   vi.mocked(api.listMcpClients).mockResolvedValue([]);
   vi.mocked(api.onActivity).mockResolvedValue(() => {});
+  vi.mocked(api.getActivityUnseen).mockResolvedValue(0);
   vi.mocked(api.onIndex).mockImplementation(async (cb) => {
     indexCb = cb;
     return unlistenIndex;
   });
-  // jsdom has no modal dialogs.
-  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
 
-test('removing the account asks the backend again and shows the form', async () => {
+test('removing the account asks the backend again and shows the wizard', async () => {
   const app = document.createElement('div');
   const view = createView(app);
   view.show([account]);
-  expect(app.querySelector('form.card')).toBeNull();
+  expect(app.querySelector('.wizard')).toBeNull();
   vi.mocked(api.removeAccount).mockResolvedValue(undefined);
   vi.mocked(api.getStatus).mockResolvedValue([]);
   button(app, 'Konto entfernen').click();
@@ -83,8 +83,8 @@ test('removing the account asks the backend again and shows the form', async () 
   await settle();
   expect(api.removeAccount).toHaveBeenCalledWith(1);
   expect(api.getStatus).toHaveBeenCalledTimes(1);
-  expect(app.querySelector('form.card')).not.toBeNull();
-  expect(app.textContent).toContain('Konto verbinden');
+  expect(app.querySelector('.wizard')).not.toBeNull();
+  expect(app.textContent).toContain('Willkommen bei Mailbrain');
 });
 
 test('a failed removal keeps the account and shows the error', async () => {
@@ -95,60 +95,51 @@ test('a failed removal keeps the account and shows the error', async () => {
   button(app, 'Entfernen').click();
   await settle();
   expect(api.getStatus).not.toHaveBeenCalled();
-  expect(app.querySelector('form.card')).toBeNull();
+  expect(app.querySelector('.wizard')).toBeNull();
   expect(app.textContent).toContain('Konto nicht gefunden.');
 });
 
-test('adding an account shows the fresh status from the backend', async () => {
-  const app = document.createElement('div');
-  const view = createView(app);
-  view.show([]);
-  const fresh: AccountStatus = { ...account, sync_state: 'syncing', address: 'neu@b.at' };
-  vi.mocked(api.addAccount).mockResolvedValue({ ...account, address: 'alt@b.at' });
-  vi.mocked(api.getStatus).mockResolvedValue([fresh]);
-  const form = app.querySelector('form.card')!;
-  const set = (id: string, v: string) => {
-    form.querySelector<HTMLInputElement>(`#${id}`)!.value = v;
-  };
-  set('account-address', 'neu@b.at');
-  set('account-host', 'imap.b.at');
-  set('account-username', 'neu@b.at');
-  set('account-password', 'geheim');
-  form.dispatchEvent(new Event('submit', { cancelable: true }));
-  await settle();
-  expect(api.getStatus).toHaveBeenCalledTimes(1);
-  expect(app.querySelector('form.card')).toBeNull();
-  expect(app.textContent).toContain('neu@b.at');
-  expect(app.textContent).not.toContain('alt@b.at');
-});
-
-test('with an account the app shows the start page with all three regions and a settings button', async () => {
+test('with an account the app shows the shell: sidebar, overview page, status and the server state', async () => {
   const app = document.createElement('div');
   const view = createView(app);
   view.show([account]);
   await settle();
-  expect(app.querySelector('header.app-header h1')!.textContent).toBe('OSULZER Mailbrain');
-  expect(app.querySelector('[role="tab"]')).toBeNull();
-  expect(app.querySelector('section.home-status')).not.toBeNull();
-  expect(app.querySelector('section.home-agents')).not.toBeNull();
-  expect(app.querySelector('aside.home-activity')).not.toBeNull();
-  const open = app.querySelector<HTMLButtonElement>('#open-settings')!;
-  expect(open.textContent).toBe('⚙Einstellungen');
-  expect(open.querySelector('[aria-hidden="true"]')!.textContent).toBe('⚙');
-  expect(api.listActivity).toHaveBeenCalled();
+  expect(app.querySelector('header.app-header h1')!.textContent).toBe('Übersicht');
+  expect([...app.querySelectorAll('.nav-link')].map((b) => b.id)).toEqual([
+    'nav-overview', 'nav-activity', 'nav-agents', 'nav-settings',
+  ]);
+  expect(app.querySelector('.shell-main section.home-status')).not.toBeNull();
+  expect(app.querySelector('#shell-mcp')!.textContent).toBe('MCP-Server läuft · Port 47600');
   expect(api.getIndexStatus).toHaveBeenCalled();
+  expect(api.getActivityUnseen).toHaveBeenCalled();
 });
 
-test('without an account the connect form is the whole page: no header buttons', () => {
+test('Activity and Agents are pages of their own and load their data when opened', async () => {
+  const app = document.createElement('div');
+  createView(app).show([account]);
+  await settle();
+  // The overview asks for the latest agent actions; the Activity page loads its own list when opened.
+  vi.mocked(api.listActivity).mockClear();
+  app.querySelector<HTMLButtonElement>('#nav-activity')!.click();
+  await settle();
+  expect(api.listActivity).toHaveBeenCalled();
+  expect(app.querySelector('header.app-header h1')!.textContent).toBe('Aktivität');
+  app.querySelector<HTMLButtonElement>('#nav-agents')!.click();
+  await settle();
+  expect(api.listMcpClients).toHaveBeenCalled();
+  expect(app.textContent).toContain('MCP-Adresse: http://127.0.0.1:47600/mcp');
+});
+
+test('without an account the wizard is the whole page: no header buttons', () => {
   const app = document.createElement('div');
   const view = createView(app);
   view.show([]);
-  expect(app.querySelector('form.card')).not.toBeNull();
-  expect(app.querySelector('header button')).toBeNull();
-  expect(app.querySelector('#open-settings')).toBeNull();
+  expect(app.querySelector('.wizard')).not.toBeNull();
+  expect(app.querySelector('.sidebar')).toBeNull();
+  expect(app.querySelector('.nav-link')).toBeNull();
 });
 
-test('the start page follows index-changed and stops listening when the settings open', async () => {
+test('the overview follows index-changed and stops listening when another page opens', async () => {
   const app = document.createElement('div');
   const view = createView(app);
   view.show([account]);
@@ -156,9 +147,10 @@ test('the start page follows index-changed and stops listening when the settings
   expect(app.textContent).toContain('2 von 3');
   indexCb({ ...overview, index: { ...overview.index, indexed: 3 } });
   expect(app.textContent).toContain('3 von 3');
+  const before = unlistenIndex.mock.calls.length;
   prepareSettings();
-  app.querySelector<HTMLButtonElement>('#open-settings')!.click();
-  expect(unlistenIndex).toHaveBeenCalledTimes(1);
+  app.querySelector<HTMLButtonElement>('#nav-settings')!.click();
+  expect(unlistenIndex.mock.calls.length).toBe(before + 2); // the status details and the bridge box
 });
 
 const second: AccountStatus = { ...account, account_id: 2, address: 'z@y.at' };
@@ -176,7 +168,7 @@ function prepareSettings() {
 
 function openSettings(app: HTMLElement) {
   prepareSettings();
-  app.querySelector<HTMLButtonElement>('#open-settings')!.click();
+  app.querySelector<HTMLButtonElement>('#nav-settings')!.click();
 }
 
 const removeInSettings = (app: HTMLElement, address: string) => {
@@ -184,7 +176,7 @@ const removeInSettings = (app: HTMLElement, address: string) => {
   button(app.querySelector<HTMLElement>('.confirm')!, 'Entfernen').click();
 };
 
-test('with accounts the full-page form never appears; removing the last one in the settings brings it back', async () => {
+test('with accounts the wizard never appears; removing the last one in the settings brings it back', async () => {
   const app = document.createElement('div');
   const view = createView(app);
   view.show([account, second]);
@@ -193,23 +185,23 @@ test('with accounts the full-page form never appears; removing the last one in t
   await settle();
   view.show([account]);
   view.show([account, second]);
-  expect(app.querySelector('#close-settings')).not.toBeNull();
-  expect(app.textContent).not.toContain('Konto verbinden');
+  expect(app.querySelector('#nav-settings')!.getAttribute('aria-current')).toBe('page');
+  expect(app.textContent).not.toContain('Willkommen bei Mailbrain');
 
   vi.mocked(api.removeAccount).mockResolvedValue(undefined);
   vi.mocked(api.getStatus).mockResolvedValue([account]);
   removeInSettings(app, 'z@y.at');
   await settle();
   expect(api.removeAccount).toHaveBeenCalledWith(2);
-  expect(app.querySelector('#close-settings')).not.toBeNull();
-  expect(app.querySelector('form.card')).toBeNull();
+  expect(app.querySelector('#nav-settings')!.getAttribute('aria-current')).toBe('page');
+  expect(app.querySelector('.wizard')).toBeNull();
 
   vi.mocked(api.getStatus).mockResolvedValue([]);
   removeInSettings(app, 'a@b.at');
   await settle();
   expect(api.removeAccount).toHaveBeenCalledWith(1);
-  expect(app.querySelector('header button')).toBeNull();
-  expect(app.textContent).toContain('Konto verbinden');
+  expect(app.querySelector('.sidebar')).toBeNull();
+  expect(app.textContent).toContain('Willkommen bei Mailbrain');
 });
 
 test('a status snapshot reaches the open settings page', async () => {
@@ -231,33 +223,30 @@ test('a status-changed snapshot updates the start page in place', async () => {
   await settle();
   view.show([{ ...account, address: 'neu@b.at' }]);
   expect(app.textContent).toContain('neu@b.at');
-  expect(app.querySelector('#open-settings')).not.toBeNull();
+  expect(app.querySelector('#nav-settings')).not.toBeNull();
 });
 
-test('the connect form sits inside a width-limited .connect-page', () => {
+test('the wizard sits inside .wizard-page', () => {
   const app = document.createElement('div');
   createView(app).show([]);
-  const form = app.querySelector('form.card')!;
-  expect(form.closest('.connect-page')).not.toBeNull();
+  expect(app.querySelector('.wizard')!.closest('.wizard-page')).not.toBeNull();
 });
 
-test('the connect form replaces an error paragraph left in the container', () => {
+test('the wizard replaces an error paragraph left in the container', () => {
   const app = document.createElement('div');
   const p = document.createElement('p');
   p.textContent = 'Der Status konnte nicht geladen werden.';
   app.append(p);
   createView(app).show([]);
-  expect(app.querySelector('form.card')).not.toBeNull();
+  expect(app.querySelector('.wizard')).not.toBeNull();
   expect(app.textContent).not.toContain('Der Status konnte nicht geladen werden.');
 });
 
-test('a repeated show([]) keeps the typed input', () => {
+test('a repeated show([]) keeps the wizard as it is', () => {
   const app = document.createElement('div');
   const view = createView(app);
   view.show([]);
-  const input = app.querySelector('input')!;
-  input.value = 'typed';
+  const wizard = app.querySelector('.wizard')!;
   view.show([]);
-  expect(app.querySelector('input')).toBe(input);
-  expect(input.value).toBe('typed');
+  expect(app.querySelector('.wizard')).toBe(wizard);
 });

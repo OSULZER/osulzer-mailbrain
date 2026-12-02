@@ -74,6 +74,21 @@ pub fn set_update_dismissed(c: &Connection, version: &str) -> Result<()> {
     set_meta(c, UPDATE_DISMISSED, version)
 }
 
+const ACTIVITY_SEEN_ID: &str = "activity_seen_id";
+
+/// The newest activity id the user has seen; `None` until the Activity page was opened.
+pub fn get_activity_seen(c: &Connection) -> Result<Option<i64>> {
+    Ok(get_meta(c, ACTIVITY_SEEN_ID)?.and_then(|v| v.parse().ok()))
+}
+
+/// Moves the marker forward; a smaller (stale) id is ignored.
+pub fn set_activity_seen(c: &Connection, id: i64) -> Result<()> {
+    if get_activity_seen(c)?.is_some_and(|seen| seen >= id) {
+        return Ok(());
+    }
+    set_meta(c, ACTIVITY_SEEN_ID, &id.to_string())
+}
+
 const ATTACHMENT_MAX_MB: &str = "attachment_max_mb";
 const ATTACHMENT_SAVE_DIR: &str = "attachment_save_dir";
 const ATTACHMENT_CACHE_MB: &str = "attachment_cache_mb";
@@ -318,6 +333,18 @@ mod tests {
         assert!(db.read(get_autostart_initialized).unwrap());
         db.write(|tx| set_autostart_initialized(tx, false)).unwrap();
         assert!(!db.read(get_autostart_initialized).unwrap());
+    }
+
+    #[test]
+    fn activity_seen_only_moves_forward() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(db.read(get_activity_seen).unwrap(), None);
+        db.write(|tx| set_activity_seen(tx, 5)).unwrap();
+        assert_eq!(db.read(get_activity_seen).unwrap(), Some(5));
+        db.write(|tx| set_activity_seen(tx, 3)).unwrap();
+        assert_eq!(db.read(get_activity_seen).unwrap(), Some(5));
+        db.write(|tx| set_activity_seen(tx, 9)).unwrap();
+        assert_eq!(db.read(get_activity_seen).unwrap(), Some(9));
     }
 
     #[test]

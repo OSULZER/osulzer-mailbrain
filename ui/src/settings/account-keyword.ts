@@ -2,7 +2,7 @@ import { api, errorText, type AccountSettings } from '../api';
 import { button, el, errorLine, setError } from '../dom';
 import { t } from '../i18n';
 import type { AccountContext, SectionBuilder } from './account-context';
-import { section } from './controls';
+import { section, switchControl } from './controls';
 
 /** The page „Bearbeitet-Markierung“: the server keyword and marking all earlier mails. */
 export function createKeywordSection(ctx: AccountContext): SectionBuilder {
@@ -16,10 +16,7 @@ export function createKeywordSection(ctx: AccountContext): SectionBuilder {
   function keywordSection(s: AccountSettings): HTMLElement {
     const sec = section(t('keyword.title'), 'set-kw-title');
     const err = sectionError('keyword');
-    const row = el('label', 'radio');
-    const box = el('input');
-    box.type = 'checkbox';
-    box.id = 'set-processed-keyword';
+    const box = switchControl('set-processed-keyword', t('keyword.label'));
     box.checked = s.processed_keyword;
     const saved = s.processed_keyword;
     box.addEventListener('change', () => {
@@ -28,8 +25,7 @@ export function createKeywordSection(ctx: AccountContext): SectionBuilder {
         if (!ok) box.checked = saved;
       });
     });
-    row.append(box, el('span', undefined, t('keyword.label')));
-    sec.append(row, el('p', 'muted', t('keyword.hint')), markAllBlock(), err);
+    sec.append(box, el('p', 'muted', t('keyword.hint')), markAllBlock(), err);
     return sec;
   }
 

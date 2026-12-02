@@ -2,9 +2,14 @@
 resolver = "2"
 members = ["crates/core", "crates/backends", "crates/mcp", "src-tauri"]
 
+# Line tables only: enough for backtraces, far smaller than full debug info.
+[profile.dev]
+debug = "line-tables-only"
+
 # Dependencies are optimized even in dev builds; own crates stay at opt-level 0.
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 [profile.release]
 lto = "thin"

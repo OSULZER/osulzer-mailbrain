@@ -293,8 +293,10 @@ export function mountStyleSettings(
       time.dataset.started = String(started);
       line.append(' · ', time);
     }
-    const bar = el('div', 'style-bar');
-    bar.append(el('span'));
+    // The length of a model run is not known in advance: an indeterminate bar.
+    const bar = el('wa-progress-bar');
+    bar.setAttribute('indeterminate', '');
+    bar.setAttribute('label', progressText(job));
     box.append(line, bar);
     if (job.progress?.phase === 'reading') {
       box.append(el('p', 'muted style-job-hint', t('style.reading_hint')));

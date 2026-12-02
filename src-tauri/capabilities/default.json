@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "allow-add-account",
+    "allow-check-account",
     "allow-remove-account",
     "allow-update-password",
     "allow-get-status",
@@ -12,6 +13,8 @@
     "allow-get-index-status",
     "allow-set-embed-threads",
     "allow-list-activity",
+    "allow-get-activity-unseen",
+    "allow-mark-activity-seen",
     "allow-get-message-view",
     "allow-list-mcp-clients",
     "allow-create-mcp-client",
@@ -58,6 +61,7 @@
     "allow-dismiss-update",
     "allow-install-update",
     "allow-open-release-page",
+    "allow-get-build-info",
     "allow-get-autostart",
     "allow-set-autostart",
     "core:event:default"

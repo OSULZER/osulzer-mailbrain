@@ -333,9 +333,6 @@ fn finish_job(
     }
 }
 
-/// The client name of the generation runs in the activity log.
-const CLIENT_APP: &str = "Mailbrain";
-
 /// Writes one activity row for a finished generation: the endpoint URL and model, never the
 /// key. A failed write is not the job's error and is dropped.
 fn log_generation(db: &Db, account_id: i64, register: Register, ok: bool, summary: &UiMessage) {
@@ -350,7 +347,7 @@ fn log_generation(db: &Db, account_id: i64, register: Register, ok: bool, summar
             &activity::NewActivity {
                 ts: unix_now(),
                 client_id: None,
-                client_name: CLIENT_APP,
+                client_name: activity::CLIENT_APP,
                 tool: "generate_style_guide",
                 kind: activity::Kind::Write,
                 account_id: Some(account_id),

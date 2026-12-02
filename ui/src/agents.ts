@@ -1,23 +1,21 @@
 import { api, errorText, type McpClient } from './api';
 import { messageText, t } from './i18n';
+import { claudeCodeCommand, createBridgeBox, urlOverride } from './bridge';
 import { button, el, errorLine, formatDateTime, setError } from './dom';
 
 const DEFAULT_URL = 'http://127.0.0.1:47600/mcp';
 
-/**
- * The Claude Code command: through the installed stdio bridge when its path is known (it survives
- * restarts of the app and starts it), else (dev build) straight over HTTP.
- */
-export function claudeCodeCommand(url: string, token: string, stdioPath: string | null = null): string {
-  if (stdioPath !== null) return `claude mcp add mailbrain --env MAILBRAIN_TOKEN=${token} -- "${stdioPath}"`;
-  return `claude mcp add --transport http mailbrain ${url} --header "Authorization: Bearer ${token}"`;
-}
+export { claudeCodeCommand };
 
-export function stdioConfig(token: string, path: string | null = null): string {
+export function stdioConfig(token: string, path: string | null = null, url: string | null = null): string {
+  const override = urlOverride(url);
   return JSON.stringify(
     {
       mcpServers: {
-        mailbrain: { command: path ?? 'mailbrain-mcp-stdio', env: { MAILBRAIN_TOKEN: token } },
+        mailbrain: {
+          command: path ?? 'mailbrain-mcp-stdio',
+          env: override === null ? { MAILBRAIN_TOKEN: token } : { MAILBRAIN_TOKEN: token, MAILBRAIN_URL: override },
+        },
       },
     },
     null,
@@ -39,13 +37,15 @@ export function mountAgents(panel: HTMLElement): () => void {
 
   const address = el('p');
   const addressError = errorLine();
+  // Always shown when the backend reports the bridge, not only after a key was created.
+  const bridge = createBridgeBox();
   const clientsRoot = el('ul', 'clients');
   const noClients = el('p', 'muted', t('agents.none'));
   noClients.hidden = true;
   const actionError = errorLine();
   const tokenRoot = el('div');
 
-  const form = el('form', 'add-agent');
+  const form = el('form', 'add-agent card');
   const label = el('label', undefined, t('agents.name_label'));
   const input = el('input');
   input.id = 'agent-name';
@@ -57,7 +57,10 @@ export function mountAgents(panel: HTMLElement): () => void {
   field.append(label, input);
   form.append(field, add);
 
-  panel.append(address, addressError, clientsRoot, noClients, actionError, tokenRoot, form);
+  const connect = el('section', 'card');
+  connect.append(address, addressError, bridge.root);
+  panel.classList.add('page-stack');
+  panel.append(connect, clientsRoot, noClients, actionError, tokenRoot, form);
 
   function renderClient(c: McpClient): HTMLElement {
     const li = el('li', `client${c.revoked_at !== null ? ' revoked' : ''}`);
@@ -135,6 +138,7 @@ export function mountAgents(panel: HTMLElement): () => void {
       if (disposed) return;
       if (overview.mcp_url) url = overview.mcp_url;
       stdioPath = overview.stdio_path;
+      bridge.set(overview);
       if (overview.mcp_error) {
         address.textContent = '';
         setError(addressError, messageText(overview.mcp_error));
@@ -185,7 +189,7 @@ export function mountAgents(panel: HTMLElement): () => void {
       // The hint describes the bridge command, which is shown only with an installed bridge.
       ...(stdioPath !== null ? [el('p', 'muted', t('agents.stdio_recommended'))] : []),
       snippet('Claude Code', claudeCodeCommand(url, token, stdioPath), t('agents.copy_command'), status),
-      snippet(t('agents.other_clients'), stdioConfig(token, stdioPath), t('agents.copy_json'), status),
+      snippet(t('agents.other_clients'), stdioConfig(token, stdioPath, url), t('agents.copy_json'), status),
     );
     tokenRoot.replaceChildren(box);
   }

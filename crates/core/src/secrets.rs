@@ -2,7 +2,7 @@
 
 use crate::{Error, Result};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// Storage for account passwords. Passwords must never be logged or put into errors.
 pub trait SecretStore: Send + Sync {
@@ -20,7 +20,22 @@ pub trait SecretStore: Send + Sync {
 /// Name of the API key of the LLM endpoint.
 pub const LLM_API_KEY: &str = "llm-endpoint";
 
-const SERVICE: &str = "at.osulzer.mailbrain";
+/// Keyring service of the release build. Existing passwords and agent keys live under it, so it
+/// never changes.
+pub const RELEASE_SERVICE: &str = "at.osulzer.mailbrain";
+
+static SERVICE: OnceLock<String> = OnceLock::new();
+
+/// Sets the keyring service (the app identifier, so a dev build keeps its own entries). Call it
+/// once at startup, before any secret access; later calls and calls after the first access are
+/// ignored. Without it the release service is used.
+pub fn set_service(name: &str) {
+    let _ = SERVICE.set(name.to_string());
+}
+
+fn service() -> &'static str {
+    SERVICE.get_or_init(|| RELEASE_SERVICE.to_string())
+}
 
 /// Store backed by the native OS credential store.
 #[derive(Debug, Default)]
@@ -37,7 +52,7 @@ fn account_entry_name(account_id: i64) -> String {
 
 impl KeyringStore {
     fn named_entry(name: &str) -> Result<keyring::Entry> {
-        keyring::Entry::new(SERVICE, name).map_err(secret_err)
+        keyring::Entry::new(service(), name).map_err(secret_err)
     }
 }
 
@@ -136,6 +151,11 @@ impl SecretStore for MemoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_service_is_unchanged() {
+        assert_eq!(RELEASE_SERVICE, "at.osulzer.mailbrain");
+    }
 
     #[test]
     fn account_entries_keep_their_keyring_name() {

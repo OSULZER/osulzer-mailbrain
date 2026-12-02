@@ -20,8 +20,18 @@ function kindOf(filter: Filter): ActivityKind | undefined {
 }
 
 /** The user's own actions are logged with the empty client name, which no client can have (earlier rows say "Benutzer"); shown in the window's language. */
-function clientName(e: ActivityEntry): string {
+export function clientName(e: ActivityEntry): string {
   return e.client_name === '' || e.client_name === 'Benutzer' ? t('activity.client_user') : e.client_name;
+}
+
+/** An action of an agent: not the user's own (empty or legacy "Benutzer") and not the app's own ("Mailbrain"). */
+export function isAgentAction(e: ActivityEntry): boolean {
+  return e.client_name !== '' && e.client_name !== 'Benutzer' && e.client_name !== 'Mailbrain';
+}
+
+/** The entry offers "Undo": a write that is not undone yet and that the backend still can revert. */
+export function isUndoable(e: ActivityEntry): boolean {
+  return e.kind === 'write' && !e.undone && e.undo_available;
 }
 
 function senderAndSubject(e: ActivityEntry): string | null {
@@ -31,9 +41,11 @@ function senderAndSubject(e: ActivityEntry): string | null {
 
 /**
  * The activity log: newest first, filterable, paged with `before_id`. Mail-derived strings only
- * ever reach the DOM through `textContent`. Returns the dispose function for the start page.
+ * ever reach the DOM through `textContent`. Returns the dispose function for the page.
+ * `onNewest` gets the id of the newest entry whenever the unfiltered list was loaded (the page
+ * marks the activity up to it as seen).
  */
-export function mountActivity(panel: HTMLElement): () => void {
+export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => void): () => void {
   let filter: Filter = 'all';
   let entries: ActivityEntry[] = [];
   let hasMore = false;
@@ -73,6 +85,7 @@ export function mountActivity(panel: HTMLElement): () => void {
   const empty = el('p', 'muted');
   const more = button(t('activity.more'));
   const mailRoot = el('div');
+  panel.classList.add('page-stack');
   panel.append(filterBar, listError, mailRoot, empty, list, more);
 
   function renderEntry(e: ActivityEntry): HTMLElement {
@@ -99,7 +112,7 @@ export function mountActivity(panel: HTMLElement): () => void {
 
     if (e.kind === 'write' && e.undone) {
       li.append(el('p', 'entry-undone muted', t('activity.undone')));
-    } else if (e.kind === 'write' && e.undo_available) {
+    } else if (isUndoable(e)) {
       li.append(undoControls(e));
     }
     return li;
@@ -222,6 +235,7 @@ export function mountActivity(panel: HTMLElement): () => void {
       }
       setError(listError, null);
       render();
+      if (filter === 'all' && entries[0]) onNewest?.(entries[0].id);
     } catch (e) {
       if (disposed || seq !== listSeq) return;
       setError(listError, errorText(e));

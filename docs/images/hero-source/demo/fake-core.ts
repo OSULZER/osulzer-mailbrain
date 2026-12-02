@@ -35,10 +35,14 @@ const LLM: LlmSettings = {
   char_budget: 60_000, no_thinking: true,
 };
 
+/** Switches of the check shots (`?accounts=0` first start, `?update=1` notice, `?dev=1` identity warning). */
+const flags = new URLSearchParams(location.search);
+
 const handlers: Record<string, (args: Args) => unknown> = {
   get_language: () => LANGUAGE,
   set_ui_language: () => LANGUAGE,
-  get_status: () => ACCOUNTS,
+  get_status: () => (flags.get('accounts') === '0' ? [] : ACCOUNTS),
+  add_account: () => ACCOUNTS[0],
   get_index_status: () => INDEX,
   set_embed_threads: () => INDEX,
   list_activity: (args) => {
@@ -46,6 +50,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const before = args?.beforeId as number | null | undefined;
     return ACTIVITY.filter((e) => (!kind || e.kind === kind) && (before == null || e.id < before));
   },
+  get_activity_unseen: () => 0,
+  mark_activity_seen: () => null,
   get_message_view: (args) => messageView(Number(args?.messageId)),
   list_mcp_clients: () => demoState.clients,
   create_mcp_client: (args): CreatedClient => {
@@ -56,9 +62,11 @@ const handlers: Record<string, (args: Args) => unknown> = {
     demoState.clients = [...demoState.clients, client];
     return { client, token: DEMO_TOKEN };
   },
-  get_update_status: () => UPDATE,
+  get_update_status: () => (flags.get('update') === '1' ? { ...UPDATE, available: '0.2.0', notes: 'Demo notes' } : UPDATE),
   check_for_update: () => UPDATE,
   set_update_check: () => UPDATE,
+  check_account: () => ({ folders: 12, inbox_messages: 1840, smtp: 'ok' }),
+  get_build_info: () => ({ dev: flags.get('dev') === '1', release_identity: true }),
   get_autostart: () => AUTOSTART,
   set_autostart: () => AUTOSTART,
   get_account_settings: (args) => accountSettings(Number(args?.accountId)),

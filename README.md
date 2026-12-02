@@ -28,7 +28,7 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
 - Several accounts, Gmail preset, start at login (in the tray), automatic updates from GitHub
   (signed), English and German user interface
 
-<img src="docs/images/screenshot-activity.png" width="800" alt="Status of two accounts and the activity log with an agent's calls">
+<img src="docs/images/screenshot-overview.png" width="800" alt="Overview page with the sidebar, two accounts that are up to date, the latest agent actions and the setup for connecting an agent">
 
 ## Install
 
@@ -66,17 +66,22 @@ The AppImage updates itself; with the `.deb`, Mailbrain points you to the downlo
 2. On first start Mailbrain downloads its embedding model once (about 465 MB).
 3. Mailbrain fetches and indexes in the background, newest mail first; search already works while it
    runs. For large mailboxes the first run can take hours. New mail is fetched every 2 minutes. The
-   number of CPU cores used for semantic search can be set on the home page under **Status**.
+   number of CPU cores used for semantic search can be set on the Overview page under **Sync and index details**.
+
+On first start a short wizard guides you through language, provider, sign-in with a connection test,
+indexing and connecting your first agent:
+
+<img src="docs/images/screenshot-wizard.png" width="800" alt="First-start wizard, step Sign in: Gmail address and app password entered, the connection test reports 1,840 emails in 12 folders and that sending works">
 
 More accounts: **Settings → Manage accounts → Add account**.
 
 ## Connecting agents
 
-On the home page under **Agents**, enter a name and click **Add agent**. Mailbrain shows the access
+Under **Agents** in the sidebar, enter a name and click **Add agent**. Mailbrain shows the access
 key once, together with the ready-to-copy setup. Each agent gets its own key, which you can revoke
 there at any time.
 
-<img src="docs/images/screenshot-agents.png" width="800" alt="Agents section with a new key, the Claude Code command and the JSON for other clients">
+<img src="docs/images/screenshot-agents.png" width="800" alt="Agents page after adding an agent: the access key shown once, the Claude Code command with a Copy command button, and the JSON for other clients with a Copy JSON button">
 
 **Recommended: the stdio bridge** `mailbrain-mcp-stdio`, which is installed with the app. It survives
 restarts and starts Mailbrain when it is not running. Claude Code (the app shows the full path):
@@ -172,7 +177,7 @@ for your system, and `protoc` (on Windows: `powershell -File scripts/setup-proto
 
 ```sh
 pnpm install
-pnpm tauri dev                       # development build
+pnpm app:dev                         # development build (own identity, keyring and port 47601)
 pnpm build && pnpm test              # UI build and tests
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

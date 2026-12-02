@@ -15,10 +15,18 @@ Output (dark, 2x device pixels):
 
 | File | View | CSS size |
 | --- | --- | --- |
-| `docs/images/hero-source/app-search.png` | start page, quote request opened from the activity log (for the hero) | 1100×700 |
-| `docs/images/screenshot-activity.png` | the same view, wider | 1280×800 |
-| `docs/images/screenshot-agents.png` | agents section right after "Add agent", stdio snippet visible | 1280×800 |
+| `docs/images/hero-source/app-overview.png` | Overview page (for the hero) | 1100×700 |
+| `docs/images/screenshot-overview.png` | the same view, wider | 1280×800 |
+| `docs/images/screenshot-agents.png` | Agents page right after "Add agent", scrolled so the key, the Claude Code command and the JSON are fully in frame | 1280×800 |
 | `docs/images/screenshot-writing-style.png` | Settings → Writing style | 1280×800 |
+| `docs/images/screenshot-wizard.png` | first-start wizard, step "Sign in" after a successful connection test | 1280×800 |
+
+Layout check, not part of the README: `node docs/images/hero-source/demo/shoot.mjs --check <dir>`
+writes 27 views (every page, the wizard steps and each settings section) in light and dark at 1x.
+Further `?view=` values: `details`, `activity`, `agents-empty`, `update`, `dev`, `add-account`,
+`startup`, `settings-<nav id>`, `wizard-language|provider|signin|signin-ok|index|agent`.
+The wizard views need `&accounts=0` (first start without accounts); `update=1` and `dev=1` show the
+update notice and the dev-identity warning.
 
 ## Files
 
@@ -30,7 +38,7 @@ Output (dark, 2x device pixels):
 - `fake-event.ts`: `listen()` returns a no-op unlisten.
 - `demo-data.ts`: accounts, mails, activity, MCP client and writing-style guides. All invented
   (Musterfirma GmbH, `example.com` / `example.org` / `example.net` only).
-- `entry.ts`: reads `?view=search|agents|style|startup`, starts `ui/src/main.ts` and clicks through
+- `entry.ts`: reads `?view=` (see above; default `overview`), starts `ui/src/main.ts` and clicks through
   to that view. When it is done it sets `data-demo-ready` on `<html>`. If it fails, it shows
   "DEMO FAILED".
 - `shoot.mjs`: starts the Vite server and drives Chrome over the DevTools protocol (dark color

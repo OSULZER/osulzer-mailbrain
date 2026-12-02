@@ -38,6 +38,15 @@ export interface AddAccountInput {
   smtp_security?: SmtpSecurity;
 }
 
+export type SmtpCheck = 'ok' | 'failed' | 'not_configured';
+
+/** Mirrors `AccountCheck` in src-tauri/src/commands.rs: the result of testing an account without saving it. */
+export interface AccountCheck {
+  folders: number;
+  inbox_messages: number;
+  smtp: SmtpCheck;
+}
+
 export type SmtpSecurity = 'tls' | 'starttls' | 'plain';
 
 export interface SmtpSettings {
@@ -98,6 +107,14 @@ export interface UpdateStatus {
   last_checked: number | null;
   error: UiMessage | null;
   release_url: string;
+}
+
+/** Mirrors `BuildInfo` (src-tauri/src/build_info.rs). */
+export interface BuildInfo {
+  /** A debug build. */
+  dev: boolean;
+  /** The app identifier is the release one. */
+  release_identity: boolean;
 }
 
 /** Mirrors `AutostartStatus` (src-tauri/src/startup.rs). */
@@ -304,6 +321,7 @@ export interface LlmSettings {
 // Tauri 2 camelCases the top-level command arguments (account_id -> accountId); the fields
 // inside the `input` struct keep their serde names.
 export const api = {
+  checkAccount: (input: AddAccountInput) => invoke<AccountCheck>('check_account', { input }),
   addAccount: (input: AddAccountInput) => invoke<AccountStatus>('add_account', { input }),
   removeAccount: (id: number) => invoke<void>('remove_account', { accountId: id }),
   updatePassword: (id: number, password: string) =>
@@ -331,6 +349,10 @@ export const api = {
   /** `kind` undefined lists both kinds; `beforeId` pages to entries older than that id. */
   listActivity: (kind?: ActivityKind, beforeId?: number) =>
     invoke<ActivityEntry[]>('list_activity', { kind: kind ?? null, beforeId: beforeId ?? null }),
+  /** Agent actions newer than the last one seen (the Activity badge). */
+  getActivityUnseen: () => invoke<number>('get_activity_unseen'),
+  /** Marks the activity up to `id` as seen; the backend ignores an id older than the stored one. */
+  markActivitySeen: (id: number) => invoke<void>('mark_activity_seen', { id }),
   getMessageView: (messageId: number) => invoke<MessageView>('get_message_view', { messageId }),
   listMcpClients: () => invoke<McpClient[]>('list_mcp_clients'),
   createMcpClient: (name: string) => invoke<CreatedClient>('create_mcp_client', { name }),
@@ -344,6 +366,7 @@ export const api = {
   dismissUpdate: (version: string) => invoke<UpdateStatus>('dismiss_update', { version }),
   installUpdate: () => invoke<void>('install_update'),
   openReleasePage: () => invoke<void>('open_release_page'),
+  getBuildInfo: () => invoke<BuildInfo>('get_build_info'),
   getAutostart: () => invoke<AutostartStatus>('get_autostart'),
   setAutostart: (on: boolean) => invoke<AutostartStatus>('set_autostart', { on }),
   getAccountSettings: (id: number) =>

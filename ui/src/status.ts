@@ -68,7 +68,7 @@ interface Card {
   accountId: number;
   address: HTMLElement;
   state: HTMLElement;
-  progress: HTMLProgressElement;
+  progress: HTMLElement;
   progressText: HTMLElement;
   attachments: HTMLElement;
   lastSync: HTMLElement;
@@ -117,8 +117,7 @@ function buildCard(initial: AccountStatus): { root: HTMLElement; card: Card } {
   const state = el('span', 'state');
   header.append(address, state);
 
-  const progress = el('progress');
-  progress.max = 100;
+  const progress = el('wa-progress-bar');
   const progressText = el('p', 'progress-text');
   const attachments = el('p', 'muted attachments-text');
   attachments.hidden = true;
@@ -147,9 +146,11 @@ function buildCard(initial: AccountStatus): { root: HTMLElement; card: Card } {
   removeButton.type = 'button';
   actions.append(syncButton, removeButton);
 
-  const dialog = el('dialog');
+  const dialog = el('wa-dialog') as HTMLElement & { open: boolean };
+  dialog.setAttribute('label', t('status.remove'));
   const dialogText = el('p');
   const dialogActions = el('div', 'actions');
+  dialogActions.slot = 'footer';
   const confirmButton = el('button', 'danger', t('status.confirm_remove'));
   confirmButton.type = 'button';
   const cancelButton = el('button', undefined, t('common.cancel'));
@@ -178,11 +179,11 @@ function buildCard(initial: AccountStatus): { root: HTMLElement; card: Card } {
       if (ok) password.value = '';
     });
   });
-  removeButton.addEventListener('click', () => dialog.showModal());
-  cancelButton.addEventListener('click', () => dialog.close());
+  removeButton.addEventListener('click', () => { dialog.open = true; });
+  cancelButton.addEventListener('click', () => { dialog.open = false; });
   confirmButton.addEventListener('click', () => {
     void run(card, confirmButton, () => api.removeAccount(card.accountId)).then((ok) => {
-      dialog.close();
+      dialog.open = false;
       if (ok) card.onChanged();
     });
   });
@@ -193,20 +194,18 @@ function buildCard(initial: AccountStatus): { root: HTMLElement; card: Card } {
 function updateCard(card: Card, s: AccountStatus): void {
   card.address.textContent = s.address;
   // The visible texts stay short; the names say which account they belong to.
-  card.progress.setAttribute('aria-label', t('status.progress_aria', { address: s.address }));
+  card.progress.setAttribute('label', t('status.progress_aria', { address: s.address }));
   card.syncButton.setAttribute('aria-label', t('status.sync_aria', { address: s.address }));
   card.removeButton.setAttribute('aria-label', t('status.remove_aria', { address: s.address }));
   card.updateButton.setAttribute('aria-label', t('status.update_password_aria', { address: s.address }));
   card.state.textContent = stateLabel(s);
   card.state.dataset.state = s.sync_state;
   if (isIndeterminate(s)) {
-    // Without a value attribute the progress element is indeterminate.
     card.progress.removeAttribute('value');
-    card.progress.removeAttribute('aria-valuenow');
+    card.progress.setAttribute('indeterminate', '');
   } else {
-    const percent = progressPercent(s);
-    card.progress.value = percent;
-    card.progress.setAttribute('aria-valuenow', String(percent));
+    card.progress.removeAttribute('indeterminate');
+    card.progress.setAttribute('value', String(progressPercent(s)));
   }
   card.progressText.textContent = progressLabel(s);
   const att = attachmentsLabel(s);
@@ -274,7 +273,7 @@ interface StageRow {
   root: HTMLElement;
   icon: HTMLElement;
   title: HTMLElement;
-  bar: HTMLProgressElement;
+  bar: HTMLElement;
   count: HTMLElement;
   eta: HTMLElement;
   note: HTMLElement;
@@ -424,8 +423,7 @@ function buildRow(): StageRow {
   const count = el('span', 'stage-count');
   const eta = el('span', 'stage-eta');
   head.append(title, count, eta);
-  const bar = el('progress');
-  bar.max = 100;
+  const bar = el('wa-progress-bar');
   const note = el('p', 'muted stage-note');
   body.append(head, bar, note);
   root.append(icon, body);
@@ -457,10 +455,12 @@ function updateRow(row: StageRow, s: Stage, eta: string | null): void {
   row.title.textContent = s.title;
   if (s.indeterminate) {
     row.bar.removeAttribute('value');
+    row.bar.setAttribute('indeterminate', '');
   } else {
-    row.bar.value = stagePercent(s);
+    row.bar.removeAttribute('indeterminate');
+    row.bar.setAttribute('value', String(stagePercent(s)));
   }
-  row.bar.setAttribute('aria-label', s.title);
+  row.bar.setAttribute('label', s.title);
   row.count.textContent = countText(s);
   row.eta.textContent = eta ?? '';
   row.eta.hidden = !eta;

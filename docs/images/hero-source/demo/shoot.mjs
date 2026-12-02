@@ -12,7 +12,7 @@
 // clicking and writes a PNG even when the page failed. Here a shot waits for entry.ts to set
 // `data-demo-ready`, and a failed view stops the run.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,14 +20,25 @@ import { createServer } from 'vite';
 
 const demoDir = dirname(fileURLToPath(import.meta.url));
 const imagesDir = resolve(demoDir, '../..');
-const SCALE = 2;
+let SCALE = 2;
 
 /** name, view (`?view=` of entry.ts), CSS size of the window, output path. */
 const SHOTS = [
-  { name: 'app-search', view: 'search', width: 1100, height: 700, out: join(imagesDir, 'hero-source/app-search.png') },
-  { name: 'screenshot-activity', view: 'search', width: 1280, height: 800, out: join(imagesDir, 'screenshot-activity.png') },
+  { name: 'app-overview', view: 'overview', width: 1100, height: 700, out: join(imagesDir, 'hero-source/app-overview.png') },
+  { name: 'screenshot-overview', view: 'overview', width: 1280, height: 800, out: join(imagesDir, 'screenshot-overview.png') },
   { name: 'screenshot-agents', view: 'agents', width: 1280, height: 800, out: join(imagesDir, 'screenshot-agents.png') },
   { name: 'screenshot-writing-style', view: 'style', width: 1280, height: 800, out: join(imagesDir, 'screenshot-writing-style.png') },
+  { name: 'screenshot-wizard', view: 'wizard-signin-ok', query: '&accounts=0', width: 1280, height: 800, out: join(imagesDir, 'screenshot-wizard.png') },
+];
+
+/** Layout check (not the README shots): every page of the UI in light and dark, `shoot.mjs --check <dir>`. */
+const CHECK_VIEWS = [
+  ['overview', ''], ['details', ''], ['activity', ''], ['agents', ''], ['agents-empty', ''], ['update', '&update=1'], ['dev', '&dev=1'],
+  ['wizard-language', '&accounts=0'], ['wizard-provider', '&accounts=0'], ['wizard-signin', '&accounts=0'],
+  ['wizard-index', '&accounts=0'], ['wizard-agent', '&accounts=0'], ['add-account', ''],
+  ...['language', 'startup', 'updates', 'attachments', 'instructions', 'llm', 'accounts',
+    '1-connection', '1-rights', '1-signatures', '1-folders', '1-instructions', '1-style', '1-keyword']
+    .map((id) => [`settings-${id}`, '']),
 ];
 
 function findChrome() {
@@ -108,9 +119,9 @@ async function shoot(cdp, baseUrl, shot) {
     await send('Emulation.setDeviceMetricsOverride', {
       width: shot.width, height: shot.height, deviceScaleFactor: SCALE, mobile: false,
     });
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: shot.scheme ?? 'dark' }] });
     await send('Page.enable');
-    await send('Page.navigate', { url: `${baseUrl}?view=${shot.view}` });
+    await send('Page.navigate', { url: `${baseUrl}?view=${shot.view}${shot.query ?? ''}` });
 
     const evaluate = async (expression) =>
       (await send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
@@ -133,7 +144,19 @@ async function shoot(cdp, baseUrl, shot) {
   }
 }
 
-const filter = process.argv[2];
+const checkMode = process.argv[2] === '--check';
+const filter = checkMode ? process.argv[4] : process.argv[2];
+if (checkMode) {
+  SCALE = 1;
+  const dir = resolve(process.argv[3]);
+  mkdirSync(dir, { recursive: true });
+  SHOTS.length = 0;
+  for (const scheme of ['light', 'dark']) {
+    for (const [view, query] of CHECK_VIEWS) {
+      SHOTS.push({ name: `${view}-${scheme}`, view, query, scheme, width: 1100, height: view === 'details' ? 1500 : 760, out: join(dir, `${view}-${scheme}.png`) });
+    }
+  }
+}
 const chrome = findChrome();
 const server = await createServer({ configFile: join(demoDir, 'vite.config.ts') });
 await server.listen();

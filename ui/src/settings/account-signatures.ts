@@ -81,11 +81,17 @@ export function createSignaturesSection(ctx: AccountContext): SignaturesSection 
     return form;
   }
 
+  function badge(text: string): HTMLElement {
+    const b = el('wa-badge', 'badge', text);
+    b.setAttribute('variant', 'brand');
+    return b;
+  }
+
   function signatureRow(sig: Signature): HTMLElement {
     const li = el('li', 'sig');
     const head = el('div', 'sig-head');
     head.append(el('strong', undefined, sig.name));
-    if (sig.is_default) head.append(el('span', 'badge', t('signatures.default_badge')));
+    if (sig.is_default) head.append(badge(t('signatures.default_badge')));
     if (sig.image_count > 0) head.append(el('span', 'muted', imageCount(sig.image_count)));
     if (sig.source) head.append(el('span', 'muted', t('signatures.imported_from', { source: SOURCE_LABELS[sig.source] })));
     li.append(head);
@@ -151,7 +157,7 @@ export function createSignaturesSection(ctx: AccountContext): SignaturesSection 
     const head = el('div', 'sig-head');
     head.append(el('strong', undefined, c.name), el('span', 'muted', SOURCE_LABELS[c.source]));
     if (c.address) head.append(el('span', 'muted', c.address));
-    if (matchesAccount(c)) head.append(el('span', 'badge', t('signatures.matches')));
+    if (matchesAccount(c)) head.append(badge(t('signatures.matches')));
     li.append(head);
     if (c.image_count > 0) li.append(el('p', 'muted', t('signatures.contains', { images: imageCount(c.image_count) })));
     if (c.skipped_images.length > 0) {

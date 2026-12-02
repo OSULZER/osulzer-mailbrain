@@ -1,7 +1,7 @@
 import { api, errorText, type AutostartStatus } from '../api';
 import { el, errorLine, setError } from '../dom';
 import { t } from '../i18n';
-import { section } from './controls';
+import { section, switchControl } from './controls';
 import type { SettingsPage } from './app';
 
 /** Start: the start-at-login switch and what closing the window does. */
@@ -11,17 +11,13 @@ export function createStartupSettings(): SettingsPage {
   const root = el('div', 'settings');
   const err = errorLine();
   const sec = section(t('startup.title'), 'set-startup-title');
-  const row = el('label', 'radio');
-  const box = el('input');
-  box.type = 'checkbox';
-  box.id = 'set-autostart';
+  const box = switchControl('set-autostart', t('startup.at_login'));
   box.disabled = true;
-  row.append(box, el('span', undefined, t('startup.at_login')));
   const note = el('p', 'muted', t('startup.unavailable'));
   note.id = 'set-autostart-note';
   note.hidden = true;
   const tray = el('p', 'muted', t('startup.tray'));
-  sec.append(row, note, tray, err);
+  sec.append(box, note, tray, err);
   root.append(sec);
 
   function show(): void {

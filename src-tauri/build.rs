@@ -2,6 +2,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "add_account",
+            "check_account",
             "remove_account",
             "update_password",
             "get_status",
@@ -9,6 +10,8 @@ fn main() {
             "get_index_status",
             "set_embed_threads",
             "list_activity",
+            "get_activity_unseen",
+            "mark_activity_seen",
             "get_message_view",
             "list_mcp_clients",
             "create_mcp_client",
@@ -55,6 +58,7 @@ fn main() {
             "dismiss_update",
             "install_update",
             "open_release_page",
+            "get_build_info",
             "get_autostart",
             "set_autostart",
         ]),

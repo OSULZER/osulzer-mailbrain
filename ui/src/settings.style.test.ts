@@ -91,7 +91,7 @@ test('shows the job line', async () => {
   const { root } = await open();
   const lines = [...root.querySelectorAll('.style-job')].map((j) => j.textContent);
   expect(lines).toEqual(['läuft …', 'Fehler: Zu wenige Mails dieser Art (3 gefunden)']);
-  expect(root.querySelectorAll('.style-bar')).toHaveLength(1);
+  expect(root.querySelectorAll('wa-progress-bar[indeterminate]')).toHaveLength(1);
 });
 
 const progress = (over: Partial<JobProgress> = {}): JobProgress => ({

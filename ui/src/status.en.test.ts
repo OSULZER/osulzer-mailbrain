@@ -2,7 +2,6 @@ import { afterEach, expect, test } from 'vitest';
 import type { AccountStatus } from './api';
 import { setLanguage } from './i18n';
 import { remaining } from './progress';
-import { createAccountForm } from './account-form';
 import { lastSyncLabel, progressLabel, removeConfirmText, stateLabel } from './status';
 
 afterEach(() => setLanguage('de'));
@@ -22,12 +21,4 @@ test('status texts are English after switching the language', () => {
   expect(lastSyncLabel({ ...account, last_sync_at: at }, at + 3 * 86400)).toBe('05/03/2026');
   expect(removeConfirmText('a@b.at')).toContain('Remove account “a@b.at”?');
   expect(remaining(0, 9600, 2)).toBe('about 1 h 20 min');
-});
-
-test('the connect form is English after switching the language', () => {
-  setLanguage('en');
-  const form = createAccountForm(() => {}, { onCancel: () => {} });
-  expect(form.querySelector('h2')!.textContent).toBe('Connect account');
-  expect(form.textContent).toContain('Outgoing server (SMTP)');
-  expect(form.textContent).toContain('Cancel');
 });

@@ -82,7 +82,8 @@ export function mountUpdateBanner(host: HTMLElement): { dispose(): void } {
       return;
     }
     const s = status;
-    const bar = el('div', 'update-banner');
+    const bar = el('wa-callout', 'update-banner');
+    bar.setAttribute('variant', 'brand');
     bar.setAttribute('role', 'status');
     bar.setAttribute('aria-label', t('updates.notice_label'));
     const text = el('span', 'update-text', t('updates.available', { v: s.available }));
@@ -96,7 +97,9 @@ export function mountUpdateBanner(host: HTMLElement): { dispose(): void } {
         // Not saved: the notice stays and can be dismissed again.
       });
     });
-    bar.append(text, installer.controls(s, true), later);
+    const row = el('div', 'update-row');
+    row.append(text, installer.controls(s, true), later);
+    bar.append(row);
     host.replaceChildren(bar);
   }
 

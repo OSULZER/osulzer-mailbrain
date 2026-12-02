@@ -977,3 +977,56 @@ async fn without_the_capability_or_gmail_host_nothing_is_skipped() {
         .iter()
         .all(|f| f.role.is_none() == (f.path != "INBOX")));
 }
+
+// ---- connection test overview ------------------------------------------------------------------
+
+#[tokio::test]
+async fn overview_counts_selectable_folders_and_inbox_messages_with_one_status() {
+    let (port, log) = fake_server_logged(|cmd, _| {
+        if cmd.starts_with("LIST") {
+            reply(
+                concat!(
+                    "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n",
+                    "* LIST (\\HasNoChildren) \"/\" \"Sent\"\r\n",
+                    "* LIST (\\Noselect \\HasChildren) \"/\" \"[Archive]\"\r\n",
+                ),
+                "OK done",
+            )
+        } else if cmd.starts_with("STATUS") {
+            reply("* STATUS INBOX (MESSAGES 1840)\r\n", "OK done")
+        } else {
+            reply("", "OK done")
+        }
+    })
+    .await;
+    let mut src = ImapSource::connect(&cfg(port)).await.unwrap();
+    let o = src.overview().await.unwrap();
+    assert_eq!(
+        o,
+        ImapOverview {
+            folders: 2,
+            inbox_messages: 1840
+        }
+    );
+    let statuses = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.starts_with("STATUS"))
+        .count();
+    assert_eq!(statuses, 1);
+}
+
+#[tokio::test]
+async fn overview_fails_when_the_status_is_refused() {
+    let port = fake_server(|cmd, _| {
+        if cmd.starts_with("STATUS") {
+            reply("", "NO no such mailbox")
+        } else {
+            reply("", "OK done")
+        }
+    })
+    .await;
+    let mut src = ImapSource::connect(&cfg(port)).await.unwrap();
+    assert!(matches!(src.overview().await, Err(SyncError::Protocol(_))));
+}

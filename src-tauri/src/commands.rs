@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mailbrain_core::actions::service::ActionService;
+use mailbrain_core::actions::smtp::test_smtp;
 use mailbrain_core::attachments::cache::AttachmentCache;
 use mailbrain_core::attachments::service::AttachmentService;
 use mailbrain_core::db::accounts::{self, ImapSecurity, NewAccount, SmtpSecurity};
@@ -19,7 +20,7 @@ use mailbrain_core::index::service::IndexService;
 use mailbrain_core::query::read::{self, IndexStatus};
 use mailbrain_core::secrets::SecretStore;
 use mailbrain_core::status::{self, AccountStatus};
-use mailbrain_core::sync::imap_source::{ImapConfig, ImapSource};
+use mailbrain_core::sync::imap_source::{ImapConfig, ImapOverview, ImapSource};
 use mailbrain_core::sync::supervisor::Supervisor;
 use mailbrain_core::sync::SyncError;
 use mailbrain_core::util::unix_now;
@@ -568,31 +569,92 @@ pub(crate) fn user_error(e: &Error) -> UiMessage {
     }
 }
 
-/// Opens a test connection and logs out again, so wrong input fails before anything is stored.
-async fn test_connection(new: &NewAccount, password: &str) -> Result<(), UiMessage> {
-    let cfg = ImapConfig {
-        host: new.imap_host.clone(),
-        port: new.imap_port,
-        security: new.imap_security,
-        username: new.username.clone(),
-        password: password.to_string(),
-    };
-    match ImapSource::connect(&cfg).await {
-        Ok(source) => {
-            source.logout().await;
-            Ok(())
-        }
-        Err(SyncError::Auth) => Err(UiMessage::new(Code::Auth)),
-        Err(SyncError::Connection(m)) => {
+/// Maps a failed IMAP connect to a message; the password never reaches the text.
+fn imap_error(e: SyncError, password: &str) -> UiMessage {
+    match e {
+        SyncError::Auth => UiMessage::new(Code::Auth),
+        SyncError::Connection(m) => {
             let m = if password.is_empty() {
                 m
             } else {
                 m.replace(password, "***")
             };
-            Err(UiMessage::new(Code::ServerUnreachable).with("detail", m))
+            UiMessage::new(Code::ServerUnreachable).with("detail", m)
         }
-        Err(_) => Err(UiMessage::new(Code::ServerUnexpected)),
+        _ => UiMessage::new(Code::ServerUnexpected),
     }
+}
+
+fn imap_config(new: &NewAccount, password: &str) -> ImapConfig {
+    ImapConfig {
+        host: new.imap_host.clone(),
+        port: new.imap_port,
+        security: new.imap_security,
+        username: new.username.clone(),
+        password: password.to_string(),
+    }
+}
+
+/// Opens a test connection and logs out again, so wrong input fails before anything is stored.
+async fn test_connection(new: &NewAccount, password: &str) -> Result<(), UiMessage> {
+    let source = ImapSource::connect(&imap_config(new, password))
+        .await
+        .map_err(|e| imap_error(e, password))?;
+    source.logout().await;
+    Ok(())
+}
+
+/// Result of the outgoing-server check of `check_account`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtpCheck {
+    Ok,
+    Failed,
+    NotConfigured,
+}
+
+/// What `check_account` found: counts from the IMAP server and the SMTP login result.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct AccountCheck {
+    pub folders: u32,
+    pub inbox_messages: u32,
+    pub smtp: SmtpCheck,
+}
+
+/// Login, folder count and INBOX message count (one `STATUS`), then logout.
+async fn check_imap(cfg: &ImapConfig) -> Result<ImapOverview, UiMessage> {
+    let mut source = ImapSource::connect(cfg)
+        .await
+        .map_err(|e| imap_error(e, &cfg.password))?;
+    let overview = source
+        .overview()
+        .await
+        .map_err(|e| imap_error(e, &cfg.password));
+    source.logout().await;
+    overview
+}
+
+async fn check_smtp(new: &NewAccount, password: &str) -> SmtpCheck {
+    match &new.smtp {
+        None => SmtpCheck::NotConfigured,
+        Some(s) => match test_smtp(s, &new.username, password).await {
+            Ok(()) => SmtpCheck::Ok,
+            Err(_) => SmtpCheck::Failed,
+        },
+    }
+}
+
+/// Tests the entered settings without saving anything (no database row, no keyring entry).
+/// An IMAP failure is an error; an SMTP failure only shows in `smtp`.
+#[tauri::command]
+pub async fn check_account(input: AddAccountInput) -> Result<AccountCheck, UiMessage> {
+    let new = validate(&input)?;
+    let o = check_imap(&imap_config(&new, &input.password)).await?;
+    Ok(AccountCheck {
+        folders: o.folders,
+        inbox_messages: o.inbox_messages,
+        smtp: check_smtp(&new, &input.password).await,
+    })
 }
 
 #[tauri::command]
@@ -752,6 +814,28 @@ pub async fn list_activity(
     blocking_msg(move || activity_page(&db, kind.as_deref(), before_id)).await
 }
 
+/// Agent actions newer than the last one the user saw (the badge in the sidebar).
+#[tauri::command]
+pub async fn get_activity_unseen(state: State<'_, AppState>) -> Result<u32, UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || {
+        db.read(|c| activity::count_agent_since(c, settings::get_activity_seen(c)?))
+            .map_err(|e| user_error(&e))
+    })
+    .await
+}
+
+/// Marks the activity up to `id` as seen; an older id than the stored one changes nothing.
+#[tauri::command]
+pub async fn mark_activity_seen(id: i64, state: State<'_, AppState>) -> Result<(), UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || {
+        db.write(|tx| settings::set_activity_seen(tx, id))
+            .map_err(|e| user_error(&e))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn get_message_view(
     message_id: i64,
@@ -867,6 +951,75 @@ mod tests {
         let mut i = input("a@b.at", "imap.b.at", 993);
         i.password = String::new();
         assert_eq!(validate(&i).unwrap_err(), UiMessage::new(Code::NoPassword));
+    }
+
+    // ---- check_account ---------------------------------------------------------------------
+
+    fn plain_cfg(port: u16, user: &str) -> ImapConfig {
+        ImapConfig {
+            host: "127.0.0.1".into(),
+            port,
+            security: ImapSecurity::Plain,
+            username: user.into(),
+            password: "secret".into(),
+        }
+    }
+
+    async fn closed_port() -> u16 {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap().port()
+    }
+
+    #[test]
+    fn check_maps_a_rejected_login_to_auth() {
+        assert_eq!(
+            imap_error(SyncError::Auth, "secret"),
+            UiMessage::new(Code::Auth)
+        );
+        assert_eq!(
+            imap_error(SyncError::Protocol("x".into()), "secret"),
+            UiMessage::new(Code::ServerUnexpected)
+        );
+    }
+
+    #[tokio::test]
+    async fn check_maps_an_unreachable_server_without_the_password() {
+        let port = closed_port().await;
+        let e = check_imap(&plain_cfg(port, "u")).await.unwrap_err();
+        assert_eq!(e.code, Code::ServerUnreachable);
+        assert!(!format!("{e:?}").contains("secret"));
+        // A server text echoing the password is redacted.
+        let e = imap_error(
+            SyncError::Connection("login secret failed".into()),
+            "secret",
+        );
+        assert!(!format!("{e:?}").contains("secret"));
+    }
+
+    #[tokio::test]
+    async fn an_smtp_failure_does_not_fail_the_check() {
+        use mailbrain_core::db::accounts::SmtpSettings;
+        let mut new = validate(&input("a@example.com", "imap.example.com", 993)).unwrap();
+        assert_eq!(check_smtp(&new, "secret").await, SmtpCheck::NotConfigured);
+        new.smtp = Some(SmtpSettings {
+            host: "127.0.0.1".into(),
+            port: closed_port().await,
+            security: SmtpSecurity::Plain,
+        });
+        assert_eq!(check_smtp(&new, "secret").await, SmtpCheck::Failed);
+    }
+
+    #[test]
+    fn the_check_serialises_with_snake_case_smtp() {
+        let c = AccountCheck {
+            folders: 12,
+            inbox_messages: 1840,
+            smtp: SmtpCheck::NotConfigured,
+        };
+        assert_eq!(
+            serde_json::to_string(&c).unwrap(),
+            r#"{"folders":12,"inbox_messages":1840,"smtp":"not_configured"}"#
+        );
     }
 
     /// Records whether the account row still existed when the password was deleted.
