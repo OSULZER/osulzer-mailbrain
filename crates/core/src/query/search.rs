@@ -133,7 +133,11 @@ async fn search_with(
                     f.into_hit(s, a)
                 })
                 .collect::<Vec<_>>();
-            Ok((hits, next_cursor, index_complete(c)?))
+            Ok((
+                hits,
+                next_cursor,
+                index_complete(c, filters.visible.as_deref())?,
+            ))
         })
     })
     .await?;
@@ -433,11 +437,23 @@ fn metas(c: &Connection, cands: &[&Candidate]) -> Result<HashMap<i64, Meta>> {
 }
 
 /// No `text`, `index` or `embed` entry that still has attempts left.
-fn index_complete(c: &Connection) -> Result<bool> {
+/// `visible` (JSON array of account ids): only entries of messages (or of attachments of
+/// messages) with a location in one of those accounts count, so another mailbox's backlog
+/// does not show; `None` counts every entry.
+fn index_complete(c: &Connection, visible: Option<&str>) -> Result<bool> {
     Ok(c.query_row(
-        "SELECT NOT EXISTS (SELECT 1 FROM index_queue
-                            WHERE stage IN (?1, ?2, ?3) AND attempts < ?4)",
-        rusqlite::params![STAGE_TEXT, STAGE_INDEX, STAGE_EMBED, MAX_ATTEMPTS],
+        "SELECT NOT EXISTS (SELECT 1 FROM index_queue q
+                            WHERE q.stage IN (?1, ?2, ?3) AND q.attempts < ?4
+                              AND (?5 IS NULL OR EXISTS (
+                                SELECT 1 FROM message_locations l
+                                JOIN folders f ON f.id = l.folder_id
+                                WHERE l.message_id = CASE q.object_type
+                                        WHEN 'message' THEN q.object_id
+                                        WHEN 'attachment' THEN (SELECT a.message_id
+                                          FROM attachments a WHERE a.id = q.object_id)
+                                      END
+                                  AND f.account_id IN (SELECT value FROM json_each(?5)))))",
+        rusqlite::params![STAGE_TEXT, STAGE_INDEX, STAGE_EMBED, MAX_ATTEMPTS, visible],
         |r| r.get(0),
     )?)
 }
@@ -1273,6 +1289,52 @@ mod tests {
             .unwrap();
         // the text failed for good: nothing pending any more
         assert!(fx.q("Rechnung").await.index_complete);
+    }
+
+    #[tokio::test]
+    async fn index_complete_ignores_the_backlog_of_invisible_accounts() {
+        let fx = fx();
+        let other = account_of(&fx, fx.inbox2);
+        fx.mail(fx.inbox, 100, "Termin", "Rechnung eins");
+        fx.index().await;
+        assert!(fx.q("Rechnung").await.index_complete);
+        // only a mail of the other account still waits for its text
+        let pending = fx
+            .db
+            .write(|c| {
+                let id = add_msg(c, "pending", 10, fx.inbox2, 1);
+                queue::enqueue(c, "message", id, queue::STAGE_TEXT)?;
+                Ok(id)
+            })
+            .unwrap();
+        let complete = |accounts: Option<Vec<i64>>| {
+            fx.find(SearchRequest {
+                visible_accounts: accounts,
+                ..req("Rechnung")
+            })
+        };
+        assert!(!complete(None).await.index_complete);
+        assert!(complete(Some(vec![fx.acc])).await.index_complete);
+        assert!(!complete(Some(vec![other])).await.index_complete);
+        assert!(!complete(Some(vec![fx.acc, other])).await.index_complete);
+        // an attachment of that mail waiting for the index stage counts the same way
+        fx.db
+            .write(|c| {
+                c.execute("DELETE FROM index_queue WHERE object_id = ?1", [pending])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(complete(None).await.index_complete);
+        let att = attach(&fx, pending, "a.pdf", "Text");
+        fx.db
+            .write(|c| {
+                c.execute("DELETE FROM index_queue", [])?;
+                queue::enqueue(c, "attachment", att, STAGE_INDEX)
+            })
+            .unwrap();
+        assert!(!complete(None).await.index_complete);
+        assert!(complete(Some(vec![fx.acc])).await.index_complete);
+        assert!(!complete(Some(vec![other])).await.index_complete);
     }
 
     #[tokio::test]
