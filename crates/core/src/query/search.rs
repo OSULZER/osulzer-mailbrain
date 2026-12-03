@@ -23,7 +23,8 @@ pub const RRF_K: f64 = 60.0;
 /// Embedding the query, and the vector search, may each take at most this long, else the
 /// semantic part is off.
 const SEMANTIC_TIMEOUT: Duration = Duration::from_secs(10);
-/// Vector candidates when folder, sender or attachment filters (or the account filter, for mails filed under another account) drop some of them in SQL.
+/// Vector candidates when folder, sender or attachment filters (or the account filter or the
+/// visible accounts, for mails filed under another account) drop some of them in SQL.
 const FILTERED_CANDIDATES: usize = 1000;
 /// Snippet of a chunk without a full-text highlight: its first chars.
 const SNIPPET_CHARS: usize = 240;
@@ -40,6 +41,11 @@ pub struct SearchRequest {
     pub has_attachment: Option<bool>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
+    /// Only mails with a location in one of these accounts (`None`: all), in the full-text
+    /// and the semantic candidates alike, before paging. Set by the caller from the agent's
+    /// grants, never by the request itself.
+    #[serde(skip)]
+    pub visible_accounts: Option<Vec<i64>>,
 }
 
 /// The attachment whose text a hit's best chunk came from.
@@ -92,7 +98,7 @@ async fn search_with(
 ) -> crate::Result<SearchResponse> {
     let limit = req.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
     let offset = parse_cursor(req.cursor.as_deref())?;
-    let filters = Filters::of(&req);
+    let filters = Filters::of(&req)?;
     let expr = fts::match_expr(&req.query);
     let semantic = match &expr {
         Some(_) => semantic_candidates(embedder, store, &req, &filters, timeout).await,
@@ -145,7 +151,8 @@ async fn search_with(
 /// store error).
 ///
 /// With an account filter a second search runs, prefiltered on the store's account, so a
-/// small account's chunks are not crowded out of the top `n` by a large account's. The
+/// small account's chunks are not crowded out of the top `n` by a large account's; without
+/// one but with visible accounts, one prefiltered search per visible account runs. The
 /// store files a mail under its first location's account only, so the unfiltered search
 /// still runs for mails that also lie in the requested account. Remaining gap: such a mail,
 /// filed under a large account and searched under a small one, can still be crowded out of
@@ -175,22 +182,26 @@ async fn semantic_candidates(
         date_from: req.date_from,
         date_to: req.date_to,
     };
-    // one timeout for both searches together
+    // The accounts to search prefiltered as well: the requested one, else every visible one
+    // (so a visible account is not crowded out by an invisible one). An account outside the
+    // visible set finds nothing in SQL anyway.
+    let filed: Vec<i64> = match (req.account_id, &req.visible_accounts) {
+        (Some(a), _) => vec![a],
+        (None, Some(v)) => v.clone(),
+        (None, None) => Vec::new(),
+    };
+    // one timeout for all searches together
     let hits = tokio::time::timeout(timeout, async {
-        match req.account_id {
-            None => store.search(&vector, n, base).await,
-            Some(a) => {
-                let filed = VectorFilter {
-                    account_id: Some(a),
-                    ..base
-                };
-                let (all, own) = tokio::try_join!(
-                    store.search(&vector, n, base),
-                    store.search(&vector, n, filed),
-                )?;
-                Ok(merge_nearest(all, own))
-            }
-        }
+        let searches = std::iter::once(base).chain(filed.iter().map(|&a| VectorFilter {
+            account_id: Some(a),
+            ..base
+        }));
+        let lists =
+            futures_util::future::try_join_all(searches.map(|f| store.search(&vector, n, f)))
+                .await?;
+        Ok::<_, crate::index::vectors::VectorError>(
+            lists.into_iter().reduce(merge_nearest).unwrap_or_default(),
+        )
     })
     .await
     .ok()?
@@ -226,11 +237,14 @@ struct Filters {
     date_from: Option<i64>,
     date_to: Option<i64>,
     has_attachment: Option<bool>,
+    /// The visible accounts as a JSON array for `json_each`; `None`: all.
+    visible: Option<String>,
 }
 
 impl Filters {
-    fn of(req: &SearchRequest) -> Filters {
-        Filters {
+    fn of(req: &SearchRequest) -> Result<Filters> {
+        Ok(Filters {
+            visible: crate::query::read::visible_json(req.visible_accounts.as_deref())?,
             account_id: req.account_id,
             folder_id: req.folder_id,
             sender: req
@@ -242,12 +256,13 @@ impl Filters {
             date_from: req.date_from,
             date_to: req.date_to,
             has_attachment: req.has_attachment,
-        }
+        })
     }
 
     /// Filters the vector store cannot apply exactly (the store's account is only the first location's).
     fn post_filters(&self) -> bool {
         self.account_id.is_some()
+            || self.visible.is_some()
             || self.folder_id.is_some()
             || self.sender.is_some()
             || self.has_attachment.is_some()
@@ -263,6 +278,10 @@ impl Filters {
         if let Some(a) = self.account_id {
             sql.push_str(" AND f.account_id = ?");
             values.push(a.into());
+        }
+        if let Some(v) = &self.visible {
+            sql.push_str(" AND f.account_id IN (SELECT value FROM json_each(?))");
+            values.push(v.clone().into());
         }
         if let Some(f) = self.folder_id {
             sql.push_str(" AND l.folder_id = ?");
@@ -1556,6 +1575,149 @@ mod tests {
             assert_eq!(ids(&r), vec![a], "account {acc}: {r:?}");
             assert_eq!(r.hits[0].matched, vec!["semantic"]);
         }
+    }
+
+    fn visible(r: SearchRequest, accounts: &[i64]) -> SearchRequest {
+        SearchRequest {
+            visible_accounts: Some(accounts.to_vec()),
+            ..r
+        }
+    }
+
+    #[tokio::test]
+    async fn search_skips_invisible_accounts_fulltext() {
+        let fx = fx();
+        let other = account_of(&fx, fx.inbox2);
+        let a = fx.mail(fx.inbox, 100, "Termin", "Rechnung eins");
+        let b = fx.mail(fx.archive, 200, "Termin", "Rechnung zwei");
+        let c = fx.mail(fx.inbox2, 300, "Termin", "Rechnung drei");
+        fx.index().await;
+        // full text only
+        fx.provider.set_fail_embed(true);
+        let r = fx.q("Rechnung").await;
+        assert!(!r.semantic_used);
+        assert_eq!(sorted(ids(&r)), sorted(vec![a, b, c]));
+        let r = fx.find(visible(req("Rechnung"), &[fx.acc])).await;
+        assert_eq!(sorted(ids(&r)), sorted(vec![a, b]), "{r:?}");
+        let r = fx.find(visible(req("Rechnung"), &[other])).await;
+        assert_eq!(ids(&r), vec![c], "{r:?}");
+        assert!(fx.find(visible(req("Rechnung"), &[])).await.hits.is_empty());
+        // an explicit account outside the set finds nothing
+        let mut r = visible(req("Rechnung"), &[fx.acc]);
+        r.account_id = Some(other);
+        assert!(fx.find(r).await.hits.is_empty());
+        // a folder of an invisible account finds nothing either
+        let mut r = visible(req("Rechnung"), &[fx.acc]);
+        r.folder_id = Some(fx.inbox2);
+        assert!(fx.find(r).await.hits.is_empty());
+        // a mail in both accounts is found under either
+        fx.db
+            .write(|conn| messages::upsert_location(conn, c, fx.inbox, 77, &[], &[]))
+            .unwrap();
+        let r = fx.find(visible(req("Rechnung"), &[fx.acc])).await;
+        assert_eq!(sorted(ids(&r)), sorted(vec![a, b, c]), "{r:?}");
+    }
+
+    /// Files the message's first chunk under `account` with `vector`.
+    async fn set_vector_in(fx: &Fx, id: i64, account: i64, vector: Vec<f32>) {
+        fx.store
+            .upsert(vec![VectorRow {
+                chunk_id: fx.chunk_id(id),
+                vector,
+                account_id: account,
+                date: 0,
+                sender: String::new(),
+            }])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn search_skips_invisible_accounts_semantic() {
+        let fx = fx();
+        let other = account_of(&fx, fx.inbox2);
+        let a = fx.mail(fx.inbox, 100, "Termin", "Stromrechnung kommt bald");
+        let c = fx.mail(fx.inbox2, 200, "Termin", "Stromrechnung auch hier");
+        fx.index().await;
+        let q = FakeProvider::vector("Elektrizität");
+        set_vector_in(&fx, a, fx.acc, q.clone()).await;
+        set_vector_in(&fx, c, other, q.clone()).await;
+        // semantic-only hits: the query word is in no text
+        let r = fx.q("Elektrizität").await;
+        assert!(r.semantic_used);
+        assert_eq!(sorted(ids(&r)), sorted(vec![a, c]));
+        let r = fx.find(visible(req("Elektrizität"), &[fx.acc])).await;
+        assert!(r.semantic_used);
+        assert_eq!(ids(&r), vec![a], "{r:?}");
+        assert_eq!(r.hits[0].matched, vec!["semantic"]);
+        let r = fx.find(visible(req("Elektrizität"), &[other])).await;
+        assert_eq!(ids(&r), vec![c], "{r:?}");
+        assert!(fx
+            .find(visible(req("Elektrizität"), &[]))
+            .await
+            .hits
+            .is_empty());
+
+        // The invisible account crowds the vector search with more exact matches than it
+        // returns; the visible account's near chunk is still found.
+        fx.store
+            .upsert(
+                (0..FILTERED_CANDIDATES as i64)
+                    .map(|i| VectorRow {
+                        chunk_id: 1_000_000 + i,
+                        vector: q.clone(),
+                        account_id: other,
+                        date: 100,
+                        sender: String::new(),
+                    })
+                    .collect(),
+            )
+            .await
+            .unwrap();
+        let mut near = q.clone();
+        let k = near.iter().position(|&x| x > 0.0).unwrap();
+        let next = (k + 1) % near.len();
+        near[next] = 0.3;
+        set_vector_in(&fx, a, fx.acc, near).await;
+        let r = fx.find(visible(req("Elektrizität"), &[fx.acc])).await;
+        assert!(r.semantic_used);
+        assert_eq!(ids(&r), vec![a], "{r:?}");
+    }
+
+    #[tokio::test]
+    async fn search_paging_with_visible_accounts_is_stable() {
+        let fx = fx();
+        // every vector counts as near: both paths see every chunk
+        fx.provider.set_max_distance(3.0);
+        let mut want = Vec::new();
+        for i in 0..30 {
+            // every other mail lies in the invisible account
+            let folder = if i % 2 == 0 { fx.inbox } else { fx.inbox2 };
+            let id = fx.mail(folder, 1000 + i, "Termin", &format!("Rechnung Nummer {i}"));
+            if i % 2 == 0 {
+                want.push(id);
+            }
+        }
+        fx.index().await;
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        for _ in 0..3 {
+            let mut r = visible(req("Rechnung"), &[fx.acc]);
+            r.limit = Some(5);
+            r.cursor = cursor;
+            let resp = fx.find(r).await;
+            assert!(resp.semantic_used);
+            assert_eq!(resp.hits.len(), 5, "{resp:?}");
+            for h in &resp.hits {
+                assert_eq!(h.matched, vec!["fulltext", "semantic"], "{h:?}");
+            }
+            seen.extend(ids(&resp));
+            cursor = resp.next_cursor;
+        }
+        assert_eq!(cursor, None);
+        let unique: HashSet<i64> = seen.iter().copied().collect();
+        assert_eq!(unique.len(), seen.len(), "duplicates: {seen:?}");
+        assert_eq!(sorted(seen), sorted(want));
     }
 
     #[test]

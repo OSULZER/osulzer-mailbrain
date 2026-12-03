@@ -314,6 +314,7 @@ pub(super) async fn search_emails(deps: &McpDeps, p: SearchParams) -> Outcome {
         has_attachment: p.has_attachment,
         limit: p.limit,
         cursor: checked_cursor(p.cursor)?,
+        visible_accounts: None,
     };
     let (account_id, folder_id) = (req.account_id, req.folder_id);
     blocking(deps, move |db| ensure_exists(db, account_id, folder_id)).await?;
@@ -362,6 +363,7 @@ pub(super) async fn list_emails(deps: &McpDeps, p: ListEmailsParams) -> Outcome 
             Some(c) if c.starts_with("k:") => Some(c),
             other => checked_cursor(other)?,
         },
+        visible_accounts: None,
     };
     let page = blocking(deps, move |db| {
         ensure_exists(db, req.account_id, req.folder_id)?;
@@ -425,9 +427,11 @@ pub(super) async fn get_attachment(deps: &McpDeps, p: GetAttachmentParams) -> Ou
 
 pub(super) async fn get_thread(deps: &McpDeps, p: GetThreadParams) -> Outcome {
     let id = p.thread_id;
-    let thread = blocking(deps, move |db| Ok(db.read(|c| read::get_thread(c, id))?))
-        .await?
-        .ok_or(ToolError::NotFound(Entity::Thread, id))?;
+    let thread = blocking(deps, move |db| {
+        Ok(db.read(|c| read::get_thread(c, id, None))?)
+    })
+    .await?
+    .ok_or(ToolError::NotFound(Entity::Thread, id))?;
     Ok(Done::read(
         format::thread(&thread),
         UiMessage::new(Code::ThreadRead),
