@@ -1,5 +1,6 @@
 //! Mailbrain core: SQLite storage, sync and indexing building blocks.
 
+pub mod access;
 pub mod actions;
 pub mod attachments;
 pub mod db;

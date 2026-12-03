@@ -11,6 +11,7 @@ use rusqlite_migration::{HookError, Migrations, M};
 
 use crate::Result;
 
+pub mod access;
 pub mod accounts;
 pub mod activity;
 pub mod attachments;
@@ -51,6 +52,7 @@ fn migration_list() -> Vec<M<'static>> {
         ),
         M::up(include_str!("migrations/016_mail_language.sql")),
         M::up(include_str!("migrations/017_draft_language.sql")),
+        M::up(include_str!("migrations/018_agent_access.sql")),
     ]
 }
 
@@ -975,6 +977,31 @@ mod tests {
         )
         .unwrap();
         old
+    }
+
+    #[test]
+    fn migration_backfills_live_clients_at_the_account_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailbrain.sqlite");
+        db_at_version(&path, 17);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "UPDATE accounts SET permission_level = 1 WHERE id = 1;
+                 INSERT INTO accounts (address, imap_host, imap_port, imap_security, username,
+                                       permission_level, created_at)
+                   VALUES ('b@x.de', 'h', 993, 'tls', 'b', 3, 1);
+                 INSERT INTO mcp_clients (id, name, token_hash, created_at, revoked_at)
+                   VALUES (1, 'live', 'h1', 1, NULL), (2, 'gone', 'h2', 1, 5);",
+            )
+            .unwrap();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(schema_version_of(&path), "18");
+        let (live, revoked) = db
+            .read(|c| Ok((access::for_client(c, 1)?, access::for_client(c, 2)?)))
+            .unwrap();
+        assert_eq!(live, std::collections::BTreeMap::from([(1, 1), (2, 3)]));
+        assert!(revoked.is_empty());
     }
 
     #[test]
