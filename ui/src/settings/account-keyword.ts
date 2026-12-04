@@ -2,9 +2,9 @@ import { api, errorText, type AccountSettings } from '../api';
 import { button, el, errorLine, setError } from '../dom';
 import { t } from '../i18n';
 import type { AccountContext, SectionBuilder } from './account-context';
-import { section, switchControl } from './controls';
+import { field, section, switchControl, textInput } from './controls';
 
-/** The page „Bearbeitet-Markierung“: the server keyword and marking all earlier mails. */
+/** The page „Bearbeitet-Markierung“: the server keyword, the agent mail keyword and marking all earlier mails. */
 export function createKeywordSection(ctx: AccountContext): SectionBuilder {
   const { accountId, run, render: renderSection, sectionError, setSectionError } = ctx;
   /** „Bisherige Mails als bearbeitet markieren“: confirmation open, running, last result or error. */
@@ -89,4 +89,43 @@ export function createKeywordSection(ctx: AccountContext): SectionBuilder {
   }
 
   return keywordSection;
+}
+
+/** What the server accepts as the keyword for agent mail (same rule as the backend). */
+export const AGENT_KEYWORD_PATTERN = /^[A-Za-z0-9_$-]{1,64}$/;
+
+/** „Schlagwort für Agent-Mails“: one text field that saves on change. */
+export function createAgentKeywordSection(ctx: AccountContext): SectionBuilder {
+  const { accountId, run, sectionError, setSectionError } = ctx;
+  return (s: AccountSettings): HTMLElement => {
+    const sec = section(t('agent_keyword.title'), 'set-agent-kw-title');
+    const err = sectionError('agent_keyword');
+    const input = textInput();
+    input.value = s.agent_keyword ?? '';
+    input.maxLength = 64;
+    input.spellcheck = false;
+    const saved = s.agent_keyword ?? '';
+    input.addEventListener('change', () => {
+      const value = input.value.trim();
+      if (value === saved) return;
+      if (value === '') {
+        void run(() => api.setAgentKeyword(accountId, null), 'agent_keyword', { keep: false });
+        return;
+      }
+      if (!AGENT_KEYWORD_PATTERN.test(value)) {
+        setSectionError('agent_keyword', t('msg.agent_keyword_invalid'));
+        return;
+      }
+      setSectionError('agent_keyword', null);
+      void run(() => api.setAgentKeyword(accountId, value), 'agent_keyword', { keep: false });
+    });
+    sec.append(
+      field(t('agent_keyword.label'), input, 'set-agent-keyword'),
+      el('p', 'muted', t('agent_keyword.what')),
+      el('p', 'muted', t('agent_keyword.rules')),
+      el('p', 'muted', t('agent_keyword.hint')),
+      err,
+    );
+    return sec;
+  };
 }

@@ -276,6 +276,7 @@ function accountSettingsEn(accountId: number): AccountSettings {
     ],
     instructions: null,
     processed_keyword: true,
+    agent_keyword: null,
     mail_language: null,
   };
 }

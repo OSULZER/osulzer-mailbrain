@@ -19,6 +19,7 @@ Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, mac
 - **MCP-Server für Agents:** 22 Werkzeuge, um Mails, Unterhaltungen und Anhänge zu suchen, aufzulisten
   und zu lesen, Entwürfe und Antworten anzulegen, zu senden, mit Anhängen weiterzuleiten, zu
   verschieben, zu archivieren, in den Papierkorb zu legen, zu markieren und als bearbeitet zu vermerken
+- **Agent-Mails fallen im Mailprogramm auf:** Entwürfe von Agents liegen ungelesen im Entwurfsordner, und je Postfach kannst du ein Schlagwort festlegen, das Mailbrain an Agent-Entwürfe und an die Kopie gesendeter Agent-Mails in Gesendet setzt
 - **Rechte-Stufen je Agent und Konto** (kein Zugriff, nur lesen, Entwürfe, voll) und eine Liste
   **erlaubter Empfänger**: An andere senden Agents nie
 - **Aktivitätsprotokoll** mit dem Namen des Agents bei jedem Aufruf; Verschieben, Archivieren,
@@ -121,6 +122,7 @@ automatischen Durchlauf **Bisherige Mails als bearbeitet markieren** wählen (**
 Kontoseite **Bearbeitet-Markierung**), damit der Agent nicht den ganzen Posteingang abarbeitet.
 Die Bearbeitet-Markierung gehört zum Postfach: Jeder Agent, der das Postfach sehen darf, sieht sie,
 ein Agent ohne Zugriff darauf nicht.
+Auf derselben Seite legst du unter **Schlagwort für Agent-Mails** ein Schlagwort für Entwürfe und gesendete Mails von Agents fest; Thunderbird zeigt es farbig an, sobald du dort ein Schlagwort mit genau diesem Namen anlegst. Lehnt der Mailserver das Schlagwort ab, wird die Mail ohne Schlagwort gespeichert, und der Agent erfährt das. Gmail legt gesendete Mails selbst ab, dort bekommen gesendete Mails kein Schlagwort.
 
 ## Rechte-Stufen und erlaubte Empfänger
 

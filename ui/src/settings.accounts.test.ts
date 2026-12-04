@@ -39,6 +39,7 @@ const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
   folders: [],
   instructions: null,
   processed_keyword: false,
+  agent_keyword: null,
   mail_language: null,
   ...over,
 });
