@@ -404,3 +404,19 @@ test('a failed grant change puts the old level back and shows the error', async 
   expect(select.disabled).toBe(false);
   expect(alerts(root)).toContain('Unerwarteter Fehler');
 });
+
+test('one failing grants call still renders every agent, with an error line instead of its selects', async () => {
+  vi.mocked(api.listMcpClients).mockResolvedValue([client(7, { name: 'Cursor' }), client(8, { name: 'Zed' })]);
+  vi.mocked(api.getClientAccess).mockImplementation(async (id) => {
+    if (id === 7) throw new Error('boom');
+    return [grant(1, 'office@musterfirma.example.com', 1)];
+  });
+  const { root } = await open();
+  const items = [...root.querySelectorAll('li.client')];
+  expect(items.length).toBe(2);
+  expect(items.map((i) => i.querySelector('button.danger') !== null)).toEqual([true, true]);
+  expect(items[0]!.querySelectorAll('select').length).toBe(0);
+  expect(items[0]!.textContent).toContain('konnte nicht geladen werden');
+  expect(items[1]!.querySelectorAll('select').length).toBe(1);
+  expect(items[1]!.textContent).not.toContain('konnte nicht geladen werden');
+});

@@ -37,7 +37,7 @@ export function mountAgents(panel: HTMLElement): () => void {
   let clients: McpClient[] = [];
   let confirming: number | null = null;
   /** The grants of each live agent by client id; filled by `loadClients`. */
-  let grants = new Map<number, AccountAccess[]>();
+  let grants = new Map<number, AccountAccess[] | null>();
   let grantRows: GrantRows | null = null;
 
   const address = el('p');
@@ -115,7 +115,8 @@ export function mountAgents(panel: HTMLElement): () => void {
     li.append(head, details);
     if (c.revoked_at !== null) return li;
     const own = grants.get(c.id);
-    if (own && own.length > 0) li.append(grantList(c, own));
+    if (own === null) li.append(el('p', 'error', t('agents.grants_failed')));
+    else if (own && own.length > 0) li.append(grantList(c, own));
 
     const actions = el('div', 'actions');
     if (confirming === c.id) {
@@ -148,10 +149,11 @@ export function mountAgents(panel: HTMLElement): () => void {
   async function loadClients(): Promise<void> {
     try {
       const list = await api.listMcpClients();
-      const loaded = new Map<number, AccountAccess[]>();
+      const loaded = new Map<number, AccountAccess[] | null>();
       await Promise.all(
         list.filter((c) => c.revoked_at === null).map(async (c) => {
-          loaded.set(c.id, await api.getClientAccess(c.id));
+          // One failing agent only loses its own grants; the list still renders.
+          loaded.set(c.id, await api.getClientAccess(c.id).catch(() => null));
         }),
       );
       if (disposed) return;
