@@ -22,7 +22,7 @@
     "allow-get-client-access",
     "allow-set-access",
     "allow-revoke-mcp-client",
-    "allow-get-account-settings",
+    "allow-get-account-settings",
     "allow-save-smtp",
     "allow-set-display-name",
     "allow-create-signature",

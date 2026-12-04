@@ -331,8 +331,8 @@ pub(super) const TOOLS: [ToolSpec; 11] = [
     ToolSpec {
         name: "mark_processed",
         description: "Mark an email as processed, with an optional note, so list_emails with \
-             unprocessed_only skips it. The status is global: it counts for all agents, no \
-             matter who set it. On first use, the existing mails must be marked in the \
+             unprocessed_only skips it. The status belongs to the mailbox: it counts for \
+             every agent that may see that mailbox, no matter who set it. On first use, the existing mails must be marked in the \
              Mailbrain app (\"Bisherige Mails als bearbeitet markieren\") or you pass since \
              to list_emails; otherwise the whole history counts as unprocessed. To clear it \
              call again with processed false. get_email shows \

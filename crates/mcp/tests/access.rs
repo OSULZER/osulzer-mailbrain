@@ -4,7 +4,7 @@
 mod common;
 
 use common::{call_err, call_json, call_text, fx, fx_migrated, Fx, MailboxB};
-use mailbrain_core::db::{access, accounts, messages, settings};
+use mailbrain_core::db::{access, accounts, drafts, messages, processed, settings};
 use serde_json::{json, Value};
 
 /// An id no table holds.
@@ -259,10 +259,7 @@ async fn ids_from_b_are_not_found() {
     }
     assert_eq!(fx.imap().connects, 0, "nothing reached a server");
     assert!(fx.smtp.sent.lock().unwrap().is_empty());
-    let marked = fx
-        .db
-        .read(|c| mailbrain_core::db::processed::get(c, b.mail))
-        .unwrap();
+    let marked = fx.db.read(|c| processed::get(c, b.mail, None)).unwrap();
     assert!(marked.is_none());
 }
 
@@ -281,6 +278,114 @@ async fn a_mail_in_both_mailboxes_shows_only_the_granted_location() {
         !r.to_string().contains(&format!("\"account_id\":{}", b.acc)),
         "{r}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn processed_marks_stay_in_their_mailbox() {
+    let (fx, b) = setup().await;
+    // mail_a lies in A and in B; another agent marked it in B with a note
+    fx.db
+        .write(|c| {
+            messages::upsert_location(c, fx.mail_a, b.inbox, 9, &[], &[])?;
+            processed::mark(c, fx.mail_a, b.acc, Some("Notiz aus B"), "Agent B", 5)
+        })
+        .unwrap();
+    let client = fx.connect().await;
+    let r = call_json(&client, "get_email", json!({"message_id": fx.mail_a})).await;
+    assert_eq!(r["processed"], Value::Null, "{r}");
+    assert!(!r.to_string().contains("Notiz aus B"), "{r}");
+    assert!(!r.to_string().contains("Agent B"), "{r}");
+    let r = call_json(&client, "list_emails", json!({"unprocessed_only": true})).await;
+    assert!(ids(&r["items"], "message_id").contains(&fx.mail_a), "{r}");
+
+    // marking in A leaves B's mark as it was
+    call_json(
+        &client,
+        "mark_processed",
+        json!({"message_id": fx.mail_a, "note": "Notiz aus A"}),
+    )
+    .await;
+    let (in_a, in_b) = fx
+        .db
+        .read(|c| {
+            Ok((
+                processed::get(c, fx.mail_a, Some(&[fx.acc]))?,
+                processed::get(c, fx.mail_a, Some(&[b.acc]))?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(in_a.unwrap().note.as_deref(), Some("Notiz aus A"));
+    let in_b = in_b.unwrap();
+    assert_eq!(
+        (
+            in_b.note.as_deref(),
+            in_b.client_name.as_str(),
+            in_b.processed_at
+        ),
+        (Some("Notiz aus B"), "Agent B", 5)
+    );
+    let r = call_json(&client, "get_email", json!({"message_id": fx.mail_a})).await;
+    assert_eq!(r["processed"]["agent_note"], json!("Notiz aus A"), "{r}");
+    let r = call_json(&client, "list_emails", json!({"unprocessed_only": true})).await;
+    assert!(!ids(&r["items"], "message_id").contains(&fx.mail_a), "{r}");
+
+    // removing it again in A: A unprocessed, B still marked
+    call_json(
+        &client,
+        "mark_processed",
+        json!({"message_id": fx.mail_a, "processed": false}),
+    )
+    .await;
+    let r = call_json(&client, "list_emails", json!({"unprocessed_only": true})).await;
+    assert!(ids(&r["items"], "message_id").contains(&fx.mail_a), "{r}");
+    let still = fx
+        .db
+        .read(|c| processed::get(c, fx.mail_a, Some(&[b.acc])))
+        .unwrap();
+    assert_eq!(still.unwrap().note.as_deref(), Some("Notiz aus B"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sending_a_draft_of_b_answers_like_a_missing_draft() {
+    let (fx, b) = setup().await;
+    fx.writable(3);
+    let draft = fx
+        .db
+        .write(|c| {
+            drafts::insert(
+                c,
+                &drafts::NewDraft {
+                    account_id: b.acc,
+                    folder_id: None,
+                    uid: None,
+                    message_id_header: "<entwurf-b@example.org>".into(),
+                    to: vec!["eva@example.com".into()],
+                    cc: vec![],
+                    bcc: vec![],
+                    subject: "Entwurf in B".into(),
+                    text: "Hallo".into(),
+                    signature_id: None,
+                    in_reply_to: None,
+                    forward_of: None,
+                    forward_attachments: false,
+                    is_forward: false,
+                    mail_language: None,
+                },
+                1,
+            )
+        })
+        .unwrap();
+    let client = fx.connect().await;
+    same_as_missing(
+        &client,
+        "send_email",
+        json!({"draft_id": 0}),
+        "draft_id",
+        draft,
+    )
+    .await;
+    assert_eq!(fx.imap().connects, 0, "nothing reached a server");
+    assert!(fx.smtp.sent.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

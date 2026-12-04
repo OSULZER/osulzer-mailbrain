@@ -12,7 +12,7 @@ impl Fx {
     }
 
     fn mark(&self) -> Option<processed::Processed> {
-        self.db.read(|c| processed::get(c, self.msg)).unwrap()
+        self.db.read(|c| processed::get(c, self.msg, None)).unwrap()
     }
 }
 
@@ -49,6 +49,59 @@ async fn mark_then_unmark_locally_without_connection() {
     assert_eq!(result_json(&o.result)["processed"], json!(false));
     assert!(f.mark().is_none());
     assert_eq!(f.state().connects, 0);
+}
+
+#[tokio::test]
+async fn marks_only_the_mailbox_the_agent_may_and_leaves_the_others() {
+    let f = fx();
+    let b =
+        f.db.write(|c| {
+            let b = accounts::insert(c, &crate::db::testutil::new_account("b@x.de"), 1)?;
+            let inbox = folders::upsert(c, b, "INBOX", Some(FolderRole::Inbox))?;
+            messages::upsert_location(c, f.msg, inbox, 20, &[], &[])?;
+            processed::mark(c, f.msg, b, Some("von B"), "agent-b", 5)?;
+            Ok(b)
+        })
+        .unwrap();
+    let only_a = Grants::Client {
+        client_id: 1,
+        levels: [(f.acc, 1)].into(),
+    };
+    let in_a = |f: &Fx| {
+        f.db.read(|c| processed::get(c, f.msg, Some(&[f.acc])))
+            .unwrap()
+    };
+    let in_b = |f: &Fx| f.db.read(|c| processed::get(c, f.msg, Some(&[b]))).unwrap();
+    f.svc
+        .mark_processed(f.msg, Some("von A".into()), true, "agent-a", &only_a)
+        .await
+        .unwrap();
+    assert_eq!(in_a(&f).unwrap().note.as_deref(), Some("von A"));
+    let kept = in_b(&f).unwrap();
+    assert_eq!(
+        (
+            kept.note.as_deref(),
+            kept.client_name.as_str(),
+            kept.processed_at
+        ),
+        (Some("von B"), "agent-b", 5)
+    );
+    // removing the mark in A leaves B marked
+    let o = f
+        .svc
+        .mark_processed(f.msg, None, false, "agent-a", &only_a)
+        .await
+        .unwrap();
+    assert_eq!(o.result.mark_removed, Some(true));
+    assert!(in_a(&f).is_none());
+    assert_eq!(in_b(&f).unwrap().note.as_deref(), Some("von B"));
+    // a second unmark in A finds nothing there, although B is still marked
+    let o = f
+        .svc
+        .mark_processed(f.msg, None, false, "agent-a", &only_a)
+        .await
+        .unwrap();
+    assert_eq!(o.summary, UiMessage::new(Code::ProcessedWasNot));
 }
 
 #[tokio::test]

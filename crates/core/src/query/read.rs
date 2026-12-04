@@ -67,7 +67,7 @@ pub struct ListRequest {
     pub cursor: Option<String>,
     /// Only mails with a location in one of these accounts (`None`: all). Set by the caller
     /// from the agent's grants, never by the request itself. Locations of other accounts do
-    /// not count for the unread state either.
+    /// not count for the unread state either, nor do their processed marks.
     #[serde(skip)]
     pub visible_accounts: Option<Vec<i64>>,
 }
@@ -280,6 +280,7 @@ pub fn list_folders(c: &Connection, account_id: i64) -> Result<Vec<FolderInfo>> 
 /// The mail list: one row per message with a selected location (the folder; else, with a
 /// sender filter, every synced folder; else the inbox folders), newest first, a missing date
 /// last, ties by id. `unread`: some selected location lacks `\Seen` (`l.seen = 0`).
+/// `processed` (and `unprocessed_only`): a mark in one of the visible accounts.
 /// Parameters: ?1 account, ?2 folder, ?3 since, ?4 unread_only, ?5 limit, ?6 offset,
 /// ?7 unprocessed_only, ?8/?9 keyset (date or `i64::MIN`, id; `i64::MAX` for the start),
 /// ?10 sender pattern, ?11 date_from, ?12 date_to, ?13 visible accounts (JSON array, NULL: all).
@@ -296,7 +297,8 @@ pub(crate) const LIST_EMAILS_SQL: &str = r"SELECT m.id, m.thread_id, m.subject, 
                           WHEN ?10 IS NOT NULL THEN 1
                           ELSE f.role = 'inbox' END),
        EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.inline = 0),
-       EXISTS (SELECT 1 FROM processed p WHERE p.message_id = m.id)
+       EXISTS (SELECT 1 FROM processed p WHERE p.message_id = m.id
+                 AND (?13 IS NULL OR p.account_id IN (SELECT value FROM json_each(?13))))
 FROM messages m
 WHERE EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
               WHERE l.message_id = m.id
@@ -307,7 +309,8 @@ WHERE EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folde
                          ELSE f.role = 'inbox' END
                 AND (NOT ?4 OR l.seen = 0))
   AND (?3 IS NULL OR m.created_at > ?3)
-  AND (NOT ?7 OR NOT EXISTS (SELECT 1 FROM processed p WHERE p.message_id = m.id))
+  AND (NOT ?7 OR NOT EXISTS (SELECT 1 FROM processed p WHERE p.message_id = m.id
+                 AND (?13 IS NULL OR p.account_id IN (SELECT value FROM json_each(?13)))))
   AND COALESCE(m.date, -9223372036854775808) <= ?8
   AND (COALESCE(m.date, -9223372036854775808), m.id) < (?8, ?9)
   AND (?10 IS NULL OR m.from_addr LIKE ?10 ESCAPE '\' OR m.from_name LIKE ?10 ESCAPE '\')
@@ -433,8 +436,9 @@ type Head = (
 /// without storing it, while the mail is not indexed yet).
 /// `offset` and `max_chars` count chars; `max_chars` is capped at `MAX_CHARS_CAP`.
 ///
-/// `visible`: only locations in these accounts are listed and give flags; a mail with none of
-/// them is `None` like an unknown one. `None` shows every location.
+/// `visible`: only locations in these accounts are listed and give flags, and only their
+/// processed marks count (the newest one is shown); a mail with none of them is `None` like an
+/// unknown one. `None` shows every location and mark.
 pub fn get_email(
     c: &Connection,
     id: i64,
@@ -553,7 +557,7 @@ pub fn get_email(
             .iter()
             .map(AttachmentInfo::of)
             .collect(),
-        processed: processed::get(c, id)?.map(|p| ProcessedInfo {
+        processed: processed::get(c, id, visible)?.map(|p| ProcessedInfo {
             note: p.note,
             client_name: p.client_name,
             processed_at: p.processed_at,
@@ -622,65 +626,6 @@ pub fn get_thread(
         total_messages,
         messages,
     }))
-}
-
-/// Every account the message lies in (a mail can sit in several mailboxes), distinct, in the
-/// order of their first location (lowest location id first); empty for an unknown message or
-/// one without a location.
-pub fn message_accounts(c: &Connection, message_id: i64) -> Result<Vec<i64>> {
-    let mut stmt = c.prepare_cached(
-        "SELECT f.account_id FROM message_locations l JOIN folders f ON f.id = l.folder_id
-         WHERE l.message_id = ?1 GROUP BY f.account_id ORDER BY MIN(l.id)",
-    )?;
-    let rows = stmt.query_map([message_id], |r| r.get(0))?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
-}
-
-/// The first of `accounts` that is visible (`visible` `None`: the first of all).
-fn first_visible(accounts: Vec<i64>, visible: Option<&[i64]>) -> Option<i64> {
-    accounts
-        .into_iter()
-        .find(|a| visible.is_none_or(|v| v.contains(a)))
-}
-
-/// The message's first visible account (see `message_accounts`): the message is visible if
-/// any of its locations is in a visible account. `None` for an unknown message, one without a
-/// location, or one in no visible account, which callers answer like an unknown one. A caller
-/// that needs one account (a write) takes the one returned.
-pub fn message_account(
-    c: &Connection,
-    message_id: i64,
-    visible: Option<&[i64]>,
-) -> Result<Option<i64>> {
-    Ok(first_visible(message_accounts(c, message_id)?, visible))
-}
-
-/// Every account the attachment's message lies in (see `message_accounts`); empty if unknown.
-pub fn attachment_accounts(c: &Connection, attachment_id: i64) -> Result<Vec<i64>> {
-    let message: Option<i64> = c
-        .query_row(
-            "SELECT message_id FROM attachments WHERE id = ?1",
-            [attachment_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    match message {
-        Some(m) => message_accounts(c, m),
-        None => Ok(Vec::new()),
-    }
-}
-
-/// The first visible account of the attachment's message (see `message_account`); `None` if
-/// unknown or in no visible account.
-pub fn attachment_account(
-    c: &Connection,
-    attachment_id: i64,
-    visible: Option<&[i64]>,
-) -> Result<Option<i64>> {
-    Ok(first_visible(
-        attachment_accounts(c, attachment_id)?,
-        visible,
-    ))
 }
 
 /// The folder's account; `None` for an unknown folder.
@@ -974,10 +919,55 @@ mod tests {
         assert_eq!(item_ids(&p), vec![literal, someone_else, inbox]);
     }
 
+    /// Marks the mail as processed in the fixture account.
     fn mark(fx: &Fx, id: i64, note: Option<&str>) {
         fx.db
-            .write(|c| processed::mark(c, id, note, "agent", 5))
+            .write(|c| processed::mark(c, id, fx.acc, note, "agent", 5))
             .unwrap();
+    }
+
+    #[test]
+    fn a_mark_counts_only_where_the_caller_sees_its_mailbox() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        // in both mailboxes, marked in b only
+        let both = fx.add("both", 10, fx.inbox, 1);
+        fx.db
+            .write(|c| {
+                messages::upsert_location(c, both, fx.inbox2, 7, &[], &[])?;
+                processed::mark(c, both, b, Some("nur in b"), "agent-b", 5)
+            })
+            .unwrap();
+        let list = |visible: Option<Vec<i64>>, unprocessed_only: bool| {
+            fx.list(ListRequest {
+                unprocessed_only,
+                visible_accounts: visible,
+                ..Default::default()
+            })
+        };
+        let only_a = list(Some(vec![fx.acc]), false);
+        assert_eq!(item_ids(&only_a), vec![both]);
+        assert!(!only_a.items[0].processed);
+        assert_eq!(item_ids(&list(Some(vec![fx.acc]), true)), vec![both]);
+        let with_b = list(Some(vec![fx.acc, b]), false);
+        assert!(with_b.items[0].processed);
+        assert!(list(Some(vec![fx.acc, b]), true).items.is_empty());
+        // the app sees every mark
+        assert!(list(None, false).items[0].processed);
+        assert!(list(None, true).items.is_empty());
+
+        let note = |visible: Option<&[i64]>| {
+            fx.db
+                .read(|c| get_email(c, both, false, 0, 100, visible))
+                .unwrap()
+                .unwrap()
+                .processed
+                .map(|p| (p.note, p.client_name))
+        };
+        assert_eq!(note(Some(&[fx.acc])), None);
+        let from_b = Some((Some("nur in b".to_string()), "agent-b".to_string()));
+        assert_eq!(note(Some(&[b])), from_b);
+        assert_eq!(note(None), from_b);
     }
 
     #[test]
@@ -2486,94 +2476,14 @@ mod tests {
     }
 
     #[test]
-    fn message_and_attachment_account_lookup() {
+    fn folder_account_lookup() {
         let fx = fx();
         let b = account_of(&fx, fx.inbox2);
-        let in_a = fx.add("in_a", 10, fx.inbox, 1);
-        let in_b = fx.add("in_b", 20, fx.inbox2, 1);
-        add_attachments(&fx, in_b);
-        let att = fx.db.read(|c| attachments::for_message(c, in_b)).unwrap()[0].id;
         fx.db
             .read(|c| {
-                assert_eq!(message_accounts(c, in_a)?, vec![fx.acc]);
-                assert_eq!(message_account(c, in_a, None)?, Some(fx.acc));
-                assert_eq!(message_account(c, in_b, None)?, Some(b));
-                assert_eq!(message_account(c, in_b, Some(&[b]))?, Some(b));
-                assert_eq!(message_account(c, in_b, Some(&[fx.acc]))?, None);
-                assert_eq!(message_account(c, 999, None)?, None);
-                assert!(message_accounts(c, 999)?.is_empty());
-                assert_eq!(attachment_accounts(c, att)?, vec![b]);
-                assert_eq!(attachment_account(c, att, None)?, Some(b));
-                assert_eq!(attachment_account(c, att, Some(&[fx.acc]))?, None);
-                assert_eq!(attachment_account(c, 999, None)?, None);
                 assert_eq!(folder_account(c, fx.archive)?, Some(fx.acc));
                 assert_eq!(folder_account(c, fx.inbox2)?, Some(b));
                 assert_eq!(folder_account(c, 999)?, None);
-                Ok(())
-            })
-            .unwrap();
-        // a mail without any location belongs to no account
-        let orphan = fx.add("orphan", 30, fx.inbox, 2);
-        fx.exec(
-            "DELETE FROM message_locations WHERE message_id = ?1",
-            [orphan],
-        );
-        assert_eq!(
-            fx.db.read(|c| message_account(c, orphan, None)).unwrap(),
-            None
-        );
-        assert!(fx
-            .db
-            .read(|c| message_accounts(c, orphan))
-            .unwrap()
-            .is_empty());
-    }
-
-    /// A mail with an attachment in account a's archive (first) and account b's inbox (second),
-    /// plus a third account.
-    fn mail_in_two_mailboxes(fx: &Fx) -> (i64, i64, i64, i64) {
-        let b = account_of(fx, fx.inbox2);
-        let third = fx
-            .db
-            .write(|c| accounts::insert(c, &new_account("c@example.com"), 1))
-            .unwrap();
-        let m = fx.add("two", 10, fx.archive, 1);
-        fx.db
-            .write(|c| messages::upsert_location(c, m, fx.inbox2, 5, &[], &[]))
-            .unwrap();
-        add_attachments(fx, m);
-        let att = fx.db.read(|c| attachments::for_message(c, m)).unwrap()[0].id;
-        (m, att, b, third)
-    }
-
-    #[test]
-    fn mail_in_two_mailboxes_is_visible_when_only_the_second_is_granted() {
-        let fx = fx();
-        let (m, att, b, _) = mail_in_two_mailboxes(&fx);
-        fx.db
-            .read(|c| {
-                assert_eq!(message_accounts(c, m)?, vec![fx.acc, b]);
-                assert_eq!(attachment_accounts(c, att)?, vec![fx.acc, b]);
-                // the first visible account, not the first location's
-                assert_eq!(message_account(c, m, Some(&[b]))?, Some(b));
-                assert_eq!(attachment_account(c, att, Some(&[b]))?, Some(b));
-                assert_eq!(message_account(c, m, None)?, Some(fx.acc));
-                assert_eq!(message_account(c, m, Some(&[b, fx.acc]))?, Some(fx.acc));
-                Ok(())
-            })
-            .unwrap();
-    }
-
-    #[test]
-    fn mail_in_two_mailboxes_is_not_found_when_neither_is_granted() {
-        let fx = fx();
-        let (m, att, _, third) = mail_in_two_mailboxes(&fx);
-        fx.db
-            .read(|c| {
-                assert_eq!(message_account(c, m, Some(&[third]))?, None);
-                assert_eq!(attachment_account(c, att, Some(&[third]))?, None);
-                assert_eq!(message_account(c, m, Some(&[]))?, None);
-                assert_eq!(attachment_account(c, att, Some(&[]))?, None);
                 Ok(())
             })
             .unwrap();

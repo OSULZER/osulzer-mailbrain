@@ -53,6 +53,7 @@ fn migration_list() -> Vec<M<'static>> {
         M::up(include_str!("migrations/016_mail_language.sql")),
         M::up(include_str!("migrations/017_draft_language.sql")),
         M::up(include_str!("migrations/018_agent_access.sql")),
+        M::up(include_str!("migrations/019_processed_per_account.sql")),
     ]
 }
 
@@ -897,8 +898,8 @@ mod tests {
                 (d.forward_of, d.forward_attachments, d.is_forward),
                 (None, false, false)
             );
-            assert!(processed::get(tx, 1)?.is_none());
-            processed::mark(tx, 1, Some("n"), "c", 9)?;
+            assert!(processed::get(tx, 1, None)?.is_none());
+            processed::mark(tx, 1, 1, Some("n"), "c", 9)?;
             Ok(())
         })
         .unwrap();
@@ -996,12 +997,68 @@ mod tests {
             )
             .unwrap();
         let db = Db::open(&path).unwrap();
-        assert_eq!(schema_version_of(&path), "18");
+        assert_eq!(schema_version_of(&path), migration_list().len().to_string());
         let (live, revoked) = db
             .read(|c| Ok((access::for_client(c, 1)?, access::for_client(c, 2)?)))
             .unwrap();
         assert_eq!(live, std::collections::BTreeMap::from([(1, 1), (2, 3)]));
         assert!(revoked.is_empty());
+    }
+
+    #[test]
+    fn version_18_database_copies_each_processed_mark_to_every_mailbox_of_the_mail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailbrain.sqlite");
+        db_at_version(&path, 18);
+        assert_eq!(schema_version_of(&path), "18");
+        // mail 1 lies in a (two folders) and b, mail 2 only in b, mail 3 nowhere any more,
+        // mail 4 in a without a mark
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO accounts (address, imap_host, imap_port, imap_security, username,
+                                       created_at) VALUES ('b@x.de', 'h', 993, 'tls', 'b', 1);
+                 INSERT INTO folders (id, account_id, path) VALUES (1, 1, 'INBOX'),
+                   (2, 1, 'Archiv'), (3, 2, 'INBOX');
+                 INSERT INTO messages (id, message_key, created_at) VALUES (1, 'k1', 1),
+                   (2, 'k2', 1), (3, 'k3', 1), (4, 'k4', 1);
+                 INSERT INTO message_locations (message_id, folder_id, uid) VALUES (1, 1, 1),
+                   (1, 2, 1), (1, 3, 1), (2, 3, 2), (4, 1, 4);
+                 INSERT INTO processed (message_id, note, client_name, processed_at)
+                   VALUES (1, 'erledigt', 'Claude', 50), (2, NULL, '', 60), (3, 'weg', 'x', 70);",
+            )
+            .unwrap();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(schema_version_of(&path), "19");
+        let rows: Vec<(i64, i64, Option<String>, String, i64)> = db
+            .read(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT message_id, account_id, note, client_name, processed_at
+                     FROM processed ORDER BY message_id, account_id",
+                )?;
+                let rows = stmt.query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+            .unwrap();
+        let mark = |m, a, note: Option<&str>, client: &str, at| {
+            (m, a, note.map(str::to_string), client.to_string(), at)
+        };
+        assert_eq!(
+            rows,
+            vec![
+                mark(1, 1, Some("erledigt"), "Claude", 50),
+                mark(1, 2, Some("erledigt"), "Claude", 50),
+                mark(2, 2, None, "", 60),
+            ]
+        );
+        db.read(|c| {
+            assert!(processed::get(c, 4, None)?.is_none());
+            assert!(processed::get(c, 2, Some(&[1]))?.is_none());
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

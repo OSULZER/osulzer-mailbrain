@@ -52,14 +52,46 @@ test('lists_every_agent_with_its_level', async () => {
   expect(selects(root).map((s) => s.value)).toEqual(['2', '1']);
 });
 
-test('changing_a_level_calls_set_access', async () => {
+const confirmBox = (root: HTMLElement) => root.querySelector<HTMLElement>('.confirm[role="group"]');
+const confirmButton = (root: HTMLElement, text: string) =>
+  [...confirmBox(root)!.querySelectorAll('button')].find((b) => b.textContent === text)!;
+
+test('changing_a_level_below_full_calls_set_access_at_once', async () => {
+  const root = await open([agent(1, 'Claude Desktop', 2), agent(2, 'Cursor', 1)]);
+  vi.mocked(api.setAccess).mockResolvedValue();
+  pick(selects(root)[1], '2');
+  await settle();
+  expect(confirmBox(root)).toBeNull();
+  expect(api.setAccess).toHaveBeenCalledWith(2, 7, 2);
+  expect(selects(root).map((s) => s.value)).toEqual(['2', '2']);
+  expect(alerts(root)).toEqual([]);
+});
+
+test('raising_to_full_asks_first_and_saves_on_confirm', async () => {
   const root = await open([agent(1, 'Claude Desktop', 2), agent(2, 'Cursor', 1)]);
   vi.mocked(api.setAccess).mockResolvedValue();
   pick(selects(root)[1], '3');
   await settle();
+  expect(api.setAccess).not.toHaveBeenCalled();
+  expect(selects(root)[1].value).toBe('1');
+  expect(confirmBox(root)!.getAttribute('aria-label')).toBe('Volle Rechte bestätigen');
+  expect(confirmBox(root)!.textContent).toContain('Mails senden, verschieben, markieren und in den Papierkorb legen');
+  confirmButton(root, 'Erhöhen').click();
+  await settle();
   expect(api.setAccess).toHaveBeenCalledWith(2, 7, 3);
   expect(selects(root).map((s) => s.value)).toEqual(['2', '3']);
+  expect(confirmBox(root)).toBeNull();
   expect(alerts(root)).toEqual([]);
+});
+
+test('cancelling_the_raise_keeps_the_level_and_saves_nothing', async () => {
+  const root = await open([agent(1, 'Claude Desktop', 2)]);
+  pick(selects(root)[0], '3');
+  confirmButton(root, 'Abbrechen').click();
+  await settle();
+  expect(confirmBox(root)).toBeNull();
+  expect(selects(root)[0].value).toBe('2');
+  expect(api.setAccess).not.toHaveBeenCalled();
 });
 
 test('failure_restores_the_previous_value_and_shows_the_error', async () => {

@@ -328,6 +328,9 @@ test('a dev server on another port is passed to the stdio bridge in the command 
   expect(claudeCodeCommand(null, TOKEN, path)).not.toContain('MAILBRAIN_URL');
 });
 
+const confirmBox = (root: HTMLElement) => root.querySelector<HTMLElement>('.confirm[role="group"]');
+const confirmButton = (root: HTMLElement, text: string) =>
+  [...confirmBox(root)!.querySelectorAll('button')].find((b) => b.textContent === text)!;
 const formSelects = (root: HTMLElement) => [...root.querySelectorAll<HTMLSelectElement>('form.add-agent select')];
 const pick = (select: HTMLSelectElement, level: string) => {
   select.value = level;
@@ -385,11 +388,78 @@ test('agent_row_edits_its_grants', async () => {
   const selects = [...root.querySelectorAll<HTMLSelectElement>('li.client select')];
   expect(selects.map((s) => s.value)).toEqual(['1', '0']);
   expect(selects[1]!.getAttribute('aria-label')).toBe('anna@example.org');
-  pick(selects[1]!, '3');
+  pick(selects[1]!, '2');
+  await settle();
+  expect(api.setAccess).toHaveBeenCalledWith(7, 2, 2);
+  expect(selects[1]!.value).toBe('2');
+  expect(selects[1]!.disabled).toBe(false);
+  expect(confirmBox(root)).toBeNull();
+});
+
+test('raising_an_agent_row_to_full_asks_first', async () => {
+  vi.mocked(api.listMcpClients).mockResolvedValue([client(7, { name: 'Cursor' })]);
+  vi.mocked(api.getClientAccess).mockResolvedValue([grant(2, 'anna@example.org', 1)]);
+  const { root } = await open();
+  const select = root.querySelector<HTMLSelectElement>('li.client select')!;
+  pick(select, '3');
+  await settle();
+  expect(api.setAccess).not.toHaveBeenCalled();
+  expect(select.value).toBe('1');
+  confirmButton(root, 'Abbrechen').click();
+  await settle();
+  expect(confirmBox(root)).toBeNull();
+  expect(select.value).toBe('1');
+  expect(api.setAccess).not.toHaveBeenCalled();
+
+  pick(select, '3');
+  confirmButton(root, 'Erhöhen').click();
   await settle();
   expect(api.setAccess).toHaveBeenCalledWith(7, 2, 3);
-  expect(selects[1]!.value).toBe('3');
-  expect(selects[1]!.disabled).toBe(false);
+  expect(select.value).toBe('3');
+  expect(confirmBox(root)).toBeNull();
+});
+
+test('a failed raise to full puts the old level back', async () => {
+  vi.mocked(api.listMcpClients).mockResolvedValue([client(7)]);
+  vi.mocked(api.getClientAccess).mockResolvedValue([grant(1, 'office@musterfirma.example.com', 2)]);
+  vi.mocked(api.setAccess).mockRejectedValue(new Error('boom'));
+  const { root } = await open();
+  const select = root.querySelector<HTMLSelectElement>('li.client select')!;
+  pick(select, '3');
+  confirmButton(root, 'Erhöhen').click();
+  await settle();
+  expect(select.value).toBe('2');
+  expect(select.disabled).toBe(false);
+  // after the failure a lower level still saves at once
+  vi.mocked(api.setAccess).mockResolvedValue(undefined);
+  pick(select, '1');
+  await settle();
+  expect(api.setAccess).toHaveBeenLastCalledWith(7, 1, 1);
+  expect(select.value).toBe('1');
+});
+
+test('the add form asks before full access and keeps the row until confirmed', async () => {
+  vi.mocked(api.getStatus).mockResolvedValue(BOXES);
+  const { root } = await open();
+  const [, anna] = formSelects(root);
+  pick(anna!, '3');
+  expect(anna!.value).toBe('0');
+  expect(confirmBox(root)).not.toBeNull();
+  confirmButton(root, 'Abbrechen').click();
+  expect(anna!.value).toBe('0');
+  pick(anna!, '3');
+  confirmButton(root, 'Erhöhen').click();
+  expect(anna!.value).toBe('3');
+  await create(root);
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', [{ accountId: 2, level: 3 }]);
+});
+
+test('creating while the full access question is open grants nothing unconfirmed', async () => {
+  vi.mocked(api.getStatus).mockResolvedValue(BOXES);
+  const { root } = await open();
+  pick(formSelects(root)[1]!, '3');
+  await create(root);
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', []);
 });
 
 test('a failed grant change puts the old level back and shows the error', async () => {

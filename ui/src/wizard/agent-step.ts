@@ -39,7 +39,12 @@ export function createAgentStep(finish: () => void, connected: AccountStatus | n
   access.hidden = true;
   let grantRows: GrantRows | null = null;
   const showMailboxes = (accounts: AccountStatus[]): void => {
-    grantRows = createGrantRows(accounts, (id) => (id === connected?.account_id ? 1 : 0));
+    // A level the user already chose stays when the rows are rebuilt.
+    const before = grantRows;
+    grantRows = createGrantRows(
+      accounts,
+      (id) => before?.level(id) ?? (id === connected?.account_id ? 1 : 0),
+    );
     access.replaceChildren(el('legend', undefined, t('agents.access_title')), grantRows.root);
     access.hidden = accounts.length === 0;
   };

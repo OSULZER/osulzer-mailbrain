@@ -76,21 +76,20 @@ export function mountAgents(panel: HTMLElement): () => void {
     for (const g of own) {
       const row = el('label', 'access-row');
       row.append(el('span', 'access-name', g.address));
-      const select = createLevelSelect(g.level, (level) => {
-        const previous = g.level;
+      // Level 3 is confirmed in the select before this runs; a failed save puts the old level back.
+      const select = createLevelSelect(g.level, async (level) => {
         select.disabled = true;
-        void (async () => {
-          try {
-            await api.setAccess(c.id, g.account_id, level);
-            g.level = level;
-            if (!disposed) setError(actionError, null);
-          } catch (e) {
-            select.value = String(previous);
-            if (!disposed) setError(actionError, errorText(e));
-          } finally {
-            select.disabled = false;
-          }
-        })();
+        try {
+          await api.setAccess(c.id, g.account_id, level);
+          g.level = level;
+          if (!disposed) setError(actionError, null);
+          return true;
+        } catch (e) {
+          if (!disposed) setError(actionError, errorText(e));
+          return false;
+        } finally {
+          select.disabled = false;
+        }
       }, g.address);
       row.append(select);
       list.append(row);

@@ -677,6 +677,38 @@ async fn an_ungranted_attachment_is_not_found() {
 }
 
 #[tokio::test]
+async fn a_mail_without_locations_is_not_found_for_an_agent_and_gone_for_the_app() {
+    let f = fx(3);
+    let id = f.attach("2", "weg.txt", "text/plain", None, 9);
+    let msg = f.msg;
+    f.db.write(|c| {
+        c.execute("DELETE FROM message_locations WHERE message_id = ?1", [msg])?;
+        Ok(())
+    })
+    .unwrap();
+    // an agent, even with full access to the mail's former mailbox: like an unknown id
+    assert_eq!(
+        f.svc.save(id, &f.g()).await,
+        Err(AttachmentRefusal::NotFound)
+    );
+    assert_eq!(
+        f.svc.get_text(id, 0, 100, &f.g()).await,
+        Err(AttachmentRefusal::NotFound)
+    );
+    // the app sees the attachment, but there is no server copy left to fetch
+    assert_eq!(
+        f.svc.save(id, &Grants::Unrestricted).await,
+        Err(AttachmentRefusal::Gone)
+    );
+    assert_eq!(
+        f.svc.get_text(id, 0, 100, &Grants::Unrestricted).await,
+        Err(AttachmentRefusal::Gone)
+    );
+    assert_eq!(f.connects(), 0);
+    assert!(!f.save.exists());
+}
+
+#[tokio::test]
 async fn too_large_attachments_are_refused_before_connecting() {
     let f = fx(2);
     let id = f.attach(

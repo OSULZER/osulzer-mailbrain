@@ -1,5 +1,6 @@
 //! The eleven read tools over the core queries and the attachment service.
 
+use mailbrain_core::access::Grants;
 use mailbrain_core::db::{accounts, recipients, settings, signatures, style_guides};
 use mailbrain_core::i18n::message::{Code, UiMessage};
 use mailbrain_core::query::read::{self, ListRequest, TextState, DEFAULT_MAX_CHARS};
@@ -68,9 +69,9 @@ pub(super) struct ListEmailsParams {
     since: Option<String>,
     /// Only unread mails (default false).
     unread_only: Option<bool>,
-    /// Only mails nobody has marked as processed with mark_processed (default false). Until
-    /// the existing mails are marked in the app (or since is given), the whole history counts
-    /// as unprocessed.
+    /// Only mails nobody has marked as processed with mark_processed in a mailbox you may
+    /// see (default false). Until the existing mails are marked in the app (or since is
+    /// given), the whole history counts as unprocessed.
     unprocessed_only: Option<bool>,
     /// Mails per page, 1 to 100 (default 25).
     limit: Option<u32>,
@@ -318,14 +319,21 @@ pub(super) async fn search_emails(deps: &McpDeps, p: SearchParams, caller: &Call
         has_attachment: p.has_attachment,
         limit: p.limit,
         cursor: checked_cursor(p.cursor)?,
-        visible_accounts: caller.grants.account_ids(),
+        visible_accounts: None,
     };
     let (account_id, folder_id) = (req.account_id, req.folder_id);
     let grants = caller.grants.clone();
-    blocking(deps, move |db| {
-        ensure_visible(db, &grants, account_id, folder_id)
+    let visible = blocking(deps, move |db| {
+        ensure_visible(db, &grants, account_id, folder_id)?;
+        let existing: Vec<i64> =
+            db.read(|c| Ok(accounts::list(c)?.iter().map(|a| a.id).collect()))?;
+        Ok(search_scope(&grants, &existing))
     })
     .await?;
+    let req = SearchRequest {
+        visible_accounts: visible,
+        ..req
+    };
     let r = search::search(&deps.db, &deps.embedder, deps.store.as_ref(), req).await?;
     Ok(Done::read(
         format::search(&r),
@@ -604,11 +612,37 @@ fn checked_cursor(cursor: Option<String>) -> Result<Option<String>, ToolError> {
     }
 }
 
+/// The accounts a search stays within: `None` (no filter) when the grants cover every existing
+/// mailbox, since the unfiltered search finds the same mails without the filtered path's extra
+/// candidates and per-account vector searches.
+fn search_scope(grants: &Grants, existing: &[i64]) -> Option<Vec<i64>> {
+    let granted = grants.account_ids()?;
+    if existing.iter().all(|a| granted.contains(a)) {
+        None
+    } else {
+        Some(granted)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tools::parse;
     use serde_json::json;
+
+    #[test]
+    fn a_search_is_filtered_only_when_a_mailbox_is_not_granted() {
+        let agent = |levels: &[(i64, u8)]| Grants::Client {
+            client_id: 1,
+            levels: levels.iter().copied().collect(),
+        };
+        assert_eq!(search_scope(&Grants::Unrestricted, &[1, 2]), None);
+        assert_eq!(search_scope(&agent(&[(1, 1), (2, 3)]), &[1, 2]), None);
+        assert_eq!(search_scope(&agent(&[(1, 1)]), &[1, 2]), Some(vec![1]));
+        assert_eq!(search_scope(&agent(&[]), &[1]), Some(vec![]));
+        // a grant of a mailbox deleted meanwhile changes nothing
+        assert_eq!(search_scope(&agent(&[(1, 2), (7, 1)]), &[1]), None);
+    }
 
     #[test]
     fn days_and_timestamps_parse() {

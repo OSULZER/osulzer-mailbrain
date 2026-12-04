@@ -236,23 +236,26 @@ mod tests {
                 Ok((mail("a", f, 1)?, mail("b", f, 2)?, mail("c", g, 1)?))
             })
             .unwrap();
-        db.write(|tx| processed::mark(tx, b, Some("Agent"), "Claude", 5))
+        db.write(|tx| processed::mark(tx, b, id, Some("Agent"), "Claude", 5))
             .unwrap();
 
         assert_eq!(mark_all_processed_body(&db, id, NOW).unwrap(), 1);
-        let p = db.read(|c| processed::get(c, a)).unwrap().unwrap();
+        let p = db.read(|c| processed::get(c, a, None)).unwrap().unwrap();
         assert_eq!(
             (p.note, p.client_name.as_str(), p.processed_at),
             (None, "", NOW)
         );
         assert_eq!(
-            db.read(|c| processed::get(c, b))
+            db.read(|c| processed::get(c, b, None))
                 .unwrap()
                 .unwrap()
                 .client_name,
             "Claude"
         );
-        assert!(db.read(|c| processed::get(c, foreign)).unwrap().is_none());
+        assert!(db
+            .read(|c| processed::get(c, foreign, None))
+            .unwrap()
+            .is_none());
         let log = db.read(|c| activity::list(c, None, None, 10, NOW)).unwrap();
         assert_eq!(log.len(), 1);
         let row = &log[0];

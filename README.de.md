@@ -119,6 +119,8 @@ Ein guter erster Auftrag an den Agent: `get_instructions` aufrufen, dann `list_e
 `unprocessed_only` abarbeiten und jede Mail mit `mark_processed` abschließen. Vor dem ersten
 automatischen Durchlauf **Bisherige Mails als bearbeitet markieren** wählen (**Einstellungen**,
 Kontoseite **Bearbeitet-Markierung**), damit der Agent nicht den ganzen Posteingang abarbeitet.
+Die Bearbeitet-Markierung gehört zum Postfach: Jeder Agent, der das Postfach sehen darf, sieht sie,
+ein Agent ohne Zugriff darauf nicht.
 
 ## Rechte-Stufen und erlaubte Empfänger
 
@@ -127,7 +129,8 @@ lesen, während ein Schreib-Agent im selben Postfach Entwürfe anlegen darf. Neu
 Zugriff, und ein Postfach ohne Freigabe ist für den Agent unsichtbar. Die Stufen stellst du beim
 Hinzufügen eines Agents ein (der Assistent beim ersten Start wählt für das gerade verbundene Postfach
 vorab 1 Nur lesen), später auf der Seite **Agents** oder je Konto unter **Einstellungen →
-Rechte & Empfänger**; eine höhere Stufe muss man bestätigen. Die Stufe wird bei jedem Aufruf geprüft.
+Rechte & Empfänger**. Die Stufen 0 bis 2 gelten sofort; die Stufe 3 Voll muss man an jeder dieser
+Stellen erst bestätigen. Die Stufe wird bei jedem Aufruf geprüft.
 Beim Update von einer älteren Version behält jeder Agent die Stufe, die sein Konto vorher hatte, damit
 bestehende Einrichtungen weiter funktionieren.
 

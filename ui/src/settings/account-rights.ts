@@ -58,22 +58,21 @@ export function createRightsSections(ctx: AccountContext): { level: SectionBuild
   function agentRow(a: AgentAccess): HTMLElement {
     const row = el('label', 'access-row');
     row.append(el('span', 'access-name', a.name));
+    // Level 3 is confirmed in the select before this runs; a failed save puts the old level back.
     const select = createLevelSelect(a.level, (level) => {
-      const previous = a.level;
       select.disabled = true;
-      void run(async () => {
+      let saved = false;
+      return run(async () => {
         try {
           await api.setAccess(a.client_id, accountId, level);
-        } catch (e) {
-          select.value = String(previous);
-          throw e;
+          saved = true;
         } finally {
           select.disabled = false;
         }
         a.level = level;
         // `run` wants settings back; nothing in them changed.
         return ctx.settings() as AccountSettings;
-      }, 'level');
+      }, 'level').then(() => saved);
     });
     select.id = `set-access-${a.client_id}`;
     row.append(select);

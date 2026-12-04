@@ -112,15 +112,16 @@ claude mcp add --transport http mailbrain http://127.0.0.1:47600/mcp --header "A
 A good first instruction for the agent: call `get_instructions`, then work through
 `list_emails` with `unprocessed_only` and close each mail with `mark_processed`. Before the first
 automatic run, use **Mark existing emails as processed** (**Settings**, account page **Processed
-flag**) so the agent does not work through your whole inbox.
+flag**) so the agent does not work through your whole inbox. The processed mark belongs to the
+mailbox: every agent that may see that mailbox sees it, an agent without access to it does not.
 
 ## Permission levels and allowed recipients
 
 Each agent has its own level for every account. For example, a "second brain" agent may only read a
 mailbox while a writing agent may create drafts in the same one. New agents start with no access, and
 a mailbox without a grant is invisible to that agent. Set the levels when you add an agent (the first-start wizard preselects
-1 Read only for the mailbox you just connected), later on the **Agents** page, or per account under **Settings → Permissions & recipients**; raising a level needs a
-confirmation. The level is checked on every call. When you update from an older version, each agent
+1 Read only for the mailbox you just connected), later on the **Agents** page, or per account under **Settings → Permissions & recipients**. Levels 0 to 2 apply at
+once; choosing 3 Full asks for a confirmation first, in every one of these places. The level is checked on every call. When you update from an older version, each agent
 keeps the level its account had before, so existing setups keep working.
 
 | Level | Agents may |
