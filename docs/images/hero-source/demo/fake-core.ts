@@ -5,7 +5,7 @@ import type {
   McpClient, UpdateStatus,
 } from '../../../../ui/src/api';
 import {
-  ACCOUNTS, ACTIVITY, CLAUDE_CODE, CREATED_AT, DEMO_TOKEN, INDEX, STYLE, accountSettings, messageView,
+  ACCOUNTS, ACTIVITY, CLAUDE_CODE, CREATED_AT, DEMO_LANG, DEMO_TOKEN, INDEX, STYLE, accountSettings, messageView,
 } from './demo-data';
 
 type Args = Record<string, unknown> | undefined;
@@ -13,7 +13,7 @@ type Args = Record<string, unknown> | undefined;
 /** The clients so far; "Add agent" in the agents shot appends one. */
 const demoState: { clients: McpClient[] } = { clients: [CLAUDE_CODE] };
 
-const LANGUAGE: LanguageInfo = { setting: 'en', effective: 'en', system: 'en' };
+const LANGUAGE: LanguageInfo = { setting: DEMO_LANG, effective: DEMO_LANG, system: DEMO_LANG };
 
 const UPDATE: UpdateStatus = {
   current: '0.1.0', enabled: true, available: null, notes: null, dismissed: false,

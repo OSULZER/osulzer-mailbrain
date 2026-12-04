@@ -3,6 +3,11 @@
 import type {
   AccountSettings, AccountStatus, ActivityEntry, IndexOverview, McpClient, MessageView, StyleSettings,
 } from '../../../../ui/src/api';
+import { ACTIVITY_DE, FORMAL_GUIDE_DE, MAILS_DE, PERSONAL_GUIDE_DE, accountSettingsDe } from './demo-data-de';
+
+/** `?lang=de` shows the German UI with the German data from demo-data-de.ts; anything else English. */
+export const DEMO_LANG: 'de' | 'en' = new URLSearchParams(location.search).get('lang') === 'de' ? 'de' : 'en';
+const DE = DEMO_LANG === 'de';
 
 /** Local time, so the shots show the same clock on every machine. */
 const at = (day: number, hour: number, minute: number): number =>
@@ -71,7 +76,7 @@ interface DemoMail extends MessageView {
 }
 
 /** The inbox the agent works on in the activity log. */
-export const MAILS: DemoMail[] = [
+const MAILS_EN: DemoMail[] = [
   {
     id: 101, account_id: 1, date: at(27, 8, 41),
     subject: 'Request for quote: 40 office chairs, delivery to Graz',
@@ -152,6 +157,8 @@ export const MAILS: DemoMail[] = [
   },
 ];
 
+export const MAILS: DemoMail[] = DE ? MAILS_DE : MAILS_EN;
+
 const mail = (id: number) => MAILS.find((m) => m.id === id)!;
 
 function entry(
@@ -173,7 +180,7 @@ export const ACTIVITY: ActivityEntry[] = [
   entry(39, at(27, 9, 3), 'get_style_samples', 'read', { code: 'style_samples_read', params: { n: 12 } }),
   entry(38, at(27, 9, 3), 'get_thread', 'read', { code: 'thread_read' }, 101),
   entry(37, at(27, 9, 2), 'search_emails', 'read', { code: 'result_hits', params: { n: 7 } }, null, {
-    params_json: '{"query":"Büro Weber office chairs quote"}',
+    params_json: DE ? ACTIVITY_DE.searchQuery : '{"query":"Büro Weber office chairs quote"}',
   }),
   entry(36, at(27, 9, 2), 'get_email', 'read', { code: 'mail_read' }, 101),
   entry(35, at(27, 9, 1), 'mark_processed', 'write', { code: 'processed_marked' }, 102),
@@ -182,10 +189,10 @@ export const ACTIVITY: ActivityEntry[] = [
   entry(32, at(27, 8, 59), 'archive_email', 'write', { code: 'archived' }, 107),
   entry(31, at(27, 8, 59), 'list_emails', 'read', { code: 'result_mails', params: { n: 12 } }),
   entry(30, at(26, 17, 6), 'create_draft', 'write', { code: 'draft_created' }, null, {
-    account_id: 2, message_subject: 'Kick-off on Thursday – agenda', message_from: null,
+    account_id: 2, message_subject: DE ? ACTIVITY_DE.draftSubject : 'Kick-off on Thursday – agenda', message_from: null,
   }),
   entry(29, at(26, 17, 5), 'get_email', 'read', { code: 'mail_read' }, 104),
-  entry(28, at(26, 16, 58), 'move_email', 'write', { code: 'moved', params: { folder: 'Deliveries' } }, 103, {
+  entry(28, at(26, 16, 58), 'move_email', 'write', { code: 'moved', params: { folder: DE ? ACTIVITY_DE.movedTo : 'Deliveries' } }, 103, {
     undo_available: false, undone: true,
   }),
   entry(27, at(26, 14, 9), 'reply_draft', 'write', { code: 'reply_draft_created' }, 105),
@@ -228,11 +235,11 @@ export const STYLE: StyleSettings = {
   endpoint_ready: true,
   guides: [
     {
-      account_id: 1, register: 'formal', text: FORMAL_GUIDE, source: 'endpoint', model: 'qwen3-30b-a3b',
+      account_id: 1, register: 'formal', text: DE ? FORMAL_GUIDE_DE : FORMAL_GUIDE, source: 'endpoint', model: 'qwen3-30b-a3b',
       sample_count: 38, generated_at: at(20, 14, 12), edited_by_user: false, updated_at: at(20, 14, 12),
     },
     {
-      account_id: 1, register: 'personal', text: PERSONAL_GUIDE, source: 'endpoint', model: 'qwen3-30b-a3b',
+      account_id: 1, register: 'personal', text: DE ? PERSONAL_GUIDE_DE : PERSONAL_GUIDE, source: 'endpoint', model: 'qwen3-30b-a3b',
       sample_count: 21, generated_at: at(20, 14, 15), edited_by_user: false, updated_at: at(20, 14, 15),
     },
   ],
@@ -240,6 +247,11 @@ export const STYLE: StyleSettings = {
 };
 
 export function accountSettings(accountId: number): AccountSettings {
+  const settings = accountSettingsEn(accountId);
+  return DE ? { ...settings, ...accountSettingsDe(accountId) } : settings;
+}
+
+function accountSettingsEn(accountId: number): AccountSettings {
   return {
     permission_level: 2,
     display_name: accountId === 1 ? 'Musterfirma GmbH' : 'Anna Berger',

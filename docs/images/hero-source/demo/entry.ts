@@ -1,5 +1,8 @@
 // Demo entry: picks a view with `?view=`, starts the real app (ui/src/main.ts) against the fakes
 // and clicks through to that view. Only for the screenshots; nothing in ui/src imports this.
+// Button texts come from the UI's own dictionaries, so the clicks work in either language (`?lang=`).
+import { t } from '../../../../ui/src/i18n';
+
 type DemoView = string;
 
 const params = new URLSearchParams(location.search);
@@ -56,21 +59,21 @@ function setValue(selector: string, value: string): void {
 async function wizard(step: string): Promise<void> {
   await waitFor('.wizard-card');
   if (step === 'language') return;
-  await clickText('Next');
+  await clickText(t('wizard.next'));
   if (step === 'provider') return;
   await click('.wizard-tile[data-provider="gmail"]');
-  await clickText('Next');
+  await clickText(t('wizard.next'));
   await waitFor('#wizard-address');
   if (step === 'signin') return;
   setValue('#wizard-address', 'office@musterfirma.example.com');
   setValue('input[type="password"]', 'demo-only');
-  await clickText('Test connection');
+  await clickText(t('wizard.test'));
   await waitFor('.wizard-alert.ok:not([hidden])');
   if (step === 'signin-ok') return;
-  await clickText('Next');
+  await clickText(t('wizard.next'));
   await waitFor('.wizard-index');
   if (step === 'index') return;
-  await clickText('Next');
+  await clickText(t('wizard.next'));
   await waitFor('.wizard-agent');
 }
 
@@ -91,6 +94,13 @@ async function drive(): Promise<void> {
       await click('#nav-activity');
       await click('.entries .entry-open');
       await waitFor('.mail-panel .mail-text');
+      break;
+    case 'activity-write':
+      // Only the writing actions: several agent actions with their "Undo" buttons in the frame.
+      await click('#nav-activity');
+      await waitFor('.entries .entry-open');
+      await clickText(t('activity.kind_write'));
+      await sleep(300);
       break;
     case 'agents': {
       await click('#nav-agents');
@@ -122,7 +132,7 @@ async function drive(): Promise<void> {
     case 'add-account':
       await click('#nav-settings');
       await click('#set-nav-accounts');
-      await clickText('Add account');
+      await clickText(t('accounts.add'));
       await waitFor('.add-account-dialog');
       await sleep(400);
       break;

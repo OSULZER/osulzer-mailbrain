@@ -9,6 +9,14 @@ node docs/images/hero-source/demo/shoot.mjs           # all shots
 node docs/images/hero-source/demo/shoot.mjs agents    # shots whose name contains "agents"
 ```
 
+German UI with German demo data (`?lang=de`, data in `demo-data-de.ts`), written to a folder of your
+choice instead of `docs/images`:
+
+```sh
+node docs/images/hero-source/demo/shoot.mjs --lang de --out <dir>   # 01-uebersicht … 06-rechte
+node docs/images/hero-source/demo/shoot.mjs --check <dir> --lang de # layout check in German
+```
+
 Needs Chrome (or Edge). Set `CHROME` to its path if it is not in a standard location.
 
 Output (dark, 2x device pixels):

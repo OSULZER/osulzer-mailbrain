@@ -33,7 +33,7 @@ const SHOTS = [
 
 /** Layout check (not the README shots): every page of the UI in light and dark, `shoot.mjs --check <dir>`. */
 const CHECK_VIEWS = [
-  ['overview', ''], ['details', ''], ['activity', ''], ['agents', ''], ['agents-empty', ''], ['update', '&update=1'], ['dev', '&dev=1'],
+  ['overview', ''], ['details', ''], ['activity', ''], ['activity-write', ''], ['agents', ''], ['agents-empty', ''], ['update', '&update=1'], ['dev', '&dev=1'],
   ['wizard-language', '&accounts=0'], ['wizard-provider', '&accounts=0'], ['wizard-signin', '&accounts=0'],
   ['wizard-index', '&accounts=0'], ['wizard-agent', '&accounts=0'], ['add-account', ''],
   ...['language', 'startup', 'updates', 'attachments', 'instructions', 'llm', 'accounts',
@@ -144,8 +144,36 @@ async function shoot(cdp, baseUrl, shot) {
   }
 }
 
+/** German shots (`--lang de --out <dir>`): German UI and data, named for the German web pages. */
+const SHOTS_DE = [
+  { name: '01-uebersicht', view: 'overview' },
+  { name: '02-agents', view: 'agents' },
+  { name: '03-schreibstil', view: 'style' },
+  { name: '04-assistent', view: 'wizard-signin-ok', query: '&accounts=0' },
+  { name: '05-aktivitaet', view: 'activity-write' },
+  { name: '06-rechte', view: 'settings-1-rights' },
+];
+
+/** Takes `--name value` out of argv and returns the value (or null). */
+function option(name) {
+  const i = process.argv.indexOf(name);
+  if (i < 0) return null;
+  const [, value] = process.argv.splice(i, 2);
+  if (!value) throw new Error(`${name} needs a value`);
+  return value;
+}
+
+const lang = option('--lang');
+const outDir = option('--out');
 const checkMode = process.argv[2] === '--check';
 const filter = checkMode ? process.argv[4] : process.argv[2];
+if (lang !== null && lang !== 'de') throw new Error(`--lang: only "de" is known (English is the default)`);
+if (lang === 'de' && !checkMode) {
+  if (!outDir) throw new Error('--lang de needs --out <dir> (the German shots do not replace docs/images)');
+  mkdirSync(resolve(outDir), { recursive: true });
+  SHOTS.length = 0;
+  for (const s of SHOTS_DE) SHOTS.push({ ...s, width: 1280, height: 800, out: join(resolve(outDir), `${s.name}.png`) });
+}
 if (checkMode) {
   SCALE = 1;
   const dir = resolve(process.argv[3]);
@@ -157,6 +185,7 @@ if (checkMode) {
     }
   }
 }
+if (lang === 'de') for (const s of SHOTS) s.query = `${s.query ?? ''}&lang=de`;
 const chrome = findChrome();
 const server = await createServer({ configFile: join(demoDir, 'vite.config.ts') });
 await server.listen();
