@@ -74,7 +74,7 @@ Das AppImage aktualisiert sich selbst; beim `.deb` verweist Mailbrain stattdesse
    Übersicht unter **Details zu Abruf und Index** ein.
 
 Beim ersten Start führt ein kurzer Assistent durch Sprache, Anbieter, Anmeldung mit Verbindungstest,
-Indexierung und das Verbinden des ersten Agents:
+Indexierung und das Verbinden des ersten Agents (für das gerade verbundene Postfach ist Stufe 1 Nur lesen vorgewählt):
 
 <img src="docs/images/screenshot-wizard.png" width="800" alt="Einrichtungsassistent, Schritt Anmelden: Gmail-Adresse und App-Passwort eingetragen, der Verbindungstest meldet 1.840 Mails in 12 Ordnern und dass der Versand funktioniert">
 
@@ -83,10 +83,11 @@ Weitere Konten: **Einstellungen → Konten verwalten → Konto hinzufügen**.
 ## Agents verbinden
 
 In der Seitenleiste unter **Agents** einen Namen eingeben und **Agent hinzufügen** klicken. Mailbrain
-zeigt den Zugangsschlüssel einmal an, zusammen mit der fertigen Einrichtung zum Kopieren. Jeder Agent
+zeigt den Zugangsschlüssel einmal an, zusammen mit der fertigen Einrichtung zum Kopieren. Beim
+Hinzufügen wählst du, welche Postfächer der Agent sehen darf und mit welcher Stufe. Jeder Agent
 bekommt einen eigenen Schlüssel, den du dort jederzeit entziehen kannst.
 
-<img src="docs/images/screenshot-agents.png" width="800" alt="Seite Agents nach dem Hinzufügen eines Agents: der einmal angezeigte Zugangsschlüssel, der Befehl für Claude Code mit Schaltfläche zum Kopieren und das JSON für andere Clients mit Schaltfläche zum Kopieren">
+<img src="docs/images/screenshot-agents.png" width="800" alt="Seite Agents nach dem Hinzufügen eines Agents: der einmal angezeigte Zugangsschlüssel, der Befehl für Claude Code mit Schaltfläche zum Kopieren und das JSON für andere Clients mit Schaltfläche zum Kopieren und der Anfang des Formulars mit einer Stufe je Postfach">
 
 **Empfohlen: die stdio-Brücke** `mailbrain-mcp-stdio`, die mit der App installiert wird. Sie übersteht
 Neustarts und startet Mailbrain, wenn es nicht läuft. Claude Code (die App zeigt den vollen Pfad):
@@ -124,7 +125,8 @@ Kontoseite **Bearbeitet-Markierung**), damit der Agent nicht den ganzen Posteing
 Jeder Agent hat für jedes Konto seine eigene Stufe. So kann ein „Second Brain“-Agent ein Postfach nur
 lesen, während ein Schreib-Agent im selben Postfach Entwürfe anlegen darf. Neue Agents starten ohne
 Zugriff, und ein Postfach ohne Freigabe ist für den Agent unsichtbar. Die Stufen stellst du beim
-Hinzufügen eines Agents ein, später auf der Seite **Agents** oder je Konto unter **Einstellungen →
+Hinzufügen eines Agents ein (der Assistent beim ersten Start wählt für das gerade verbundene Postfach
+vorab 1 Nur lesen), später auf der Seite **Agents** oder je Konto unter **Einstellungen →
 Rechte & Empfänger**; eine höhere Stufe muss man bestätigen. Die Stufe wird bei jedem Aufruf geprüft.
 Beim Update von einer älteren Version behält jeder Agent die Stufe, die sein Konto vorher hatte, damit
 bestehende Einrichtungen weiter funktionieren.
