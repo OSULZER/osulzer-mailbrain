@@ -205,6 +205,9 @@ export const en: Record<Key, string> = {
   'msg.processed_was_not': 'Was not marked as processed',
   'msg.keyword_failed': 'keyword not set on the server',
   'msg.keyword_partial': 'keyword only partly set on the server',
+  'msg.agent_keyword_failed': 'keyword for agent mail not set on the server',
+  'msg.agent_keyword_invalid':
+    'The keyword may only contain the letters A to Z, digits and the characters - _ $, and at most 64 characters.',
   'msg.style_saved_formal': 'Writing style saved: formal',
   'msg.style_saved_personal': 'Writing style saved: informal (first name)',
   'msg.undone': 'Undone',

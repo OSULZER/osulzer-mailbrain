@@ -811,3 +811,65 @@ async fn a_stored_forward_draft_without_the_original_text_is_refused_and_kept() 
         assert!(!f.calls().iter().any(|c| c.starts_with("remove")));
     }
 }
+
+// ------------------------------------------- agent keyword
+
+#[tokio::test]
+async fn a_forward_marks_the_sent_copy() {
+    let f = fx();
+    f.allow("@firma.at");
+    f.agent_keyword(Some("Agent"));
+    let o = f
+        .svc
+        .forward(
+            ForwardRequest {
+                include_attachments: false,
+                ..req(&f, &["chef@firma.at"], &[], &[])
+            },
+            &f.g(),
+        )
+        .await
+        .unwrap();
+    match &o.result {
+        crate::actions::results::ForwardResult::Forwarded(r) => {
+            assert_eq!(
+                r.agent_keyword,
+                Some(crate::actions::results::AgentKeyword::Set)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        f.appended(),
+        vec![(
+            "Gesendet".to_string(),
+            vec!["\\Seen".to_string(), "Agent".to_string()]
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_blocked_forward_saves_a_marked_unread_draft() {
+    let f = fx();
+    f.agent_keyword(Some("Agent"));
+    let o = f
+        .svc
+        .forward(
+            ForwardRequest {
+                include_attachments: false,
+                ..req(&f, &["evil@x.com"], &[], &[])
+            },
+            &f.g(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result_json(&o.result)["sent"], json!(false));
+    assert_eq!(result_json(&o.result)["agent_keyword"], json!("set"));
+    assert_eq!(
+        f.appended(),
+        vec![(
+            "Entwürfe".to_string(),
+            vec!["\\Draft".to_string(), "Agent".to_string()]
+        )]
+    );
+}

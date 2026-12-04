@@ -33,6 +33,7 @@ fn account(smtp: Option<SmtpSettings>) -> Account {
         display_name: None,
         instructions: None,
         processed_keyword: false,
+        agent_keyword: None,
     }
 }
 

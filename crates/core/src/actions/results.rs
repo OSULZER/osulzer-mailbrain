@@ -16,11 +16,23 @@ pub enum SentCopy {
     NotNeeded,
 }
 
+/// Whether the mailbox's agent keyword reached the server. `None` in a result: the mailbox has
+/// no keyword, or nothing was appended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKeyword {
+    Set,
+    /// The server refused the keyword; the mail was stored without it.
+    Failed,
+}
+
 /// A sent mail.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MailSent {
     pub recipients: usize,
     pub sent_copy: SentCopy,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_keyword: Option<AgentKeyword>,
     /// Set when a saved draft was sent.
     #[serde(flatten)]
     pub draft: Option<SentDraft>,
@@ -47,6 +59,8 @@ pub struct Forwarded {
     pub attachments: usize,
     pub forwarded_message_id: i64,
     pub sent_copy: SentCopy,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_keyword: Option<AgentKeyword>,
     /// Inline images (signature logos and the like) are never forwarded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inline_images_skipped: Option<usize>,
@@ -63,6 +77,9 @@ pub struct NotSent {
     /// Why there is no local draft id (local state pending).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Whether the saved draft got the agent keyword.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_keyword: Option<AgentKeyword>,
 }
 
 /// What `send` did.
@@ -164,6 +181,7 @@ mod tests {
             s(&SendResult::Sent(MailSent {
                 recipients: 2,
                 sent_copy: SentCopy::Saved,
+                agent_keyword: None,
                 draft: None
             })),
             r#"{"sent":true,"recipients":2,"sent_copy":"saved"}"#
@@ -172,6 +190,7 @@ mod tests {
             s(&SendResult::Sent(MailSent {
                 recipients: 1,
                 sent_copy: SentCopy::Failed,
+                agent_keyword: None,
                 draft: Some(SentDraft {
                     draft_id: 5,
                     draft_removed: false,
@@ -187,7 +206,8 @@ mod tests {
                 blocked_recipients: vec!["m@evil.example".into()],
                 forwarded_message_id: Some(3),
                 draft_id: None,
-                note: Some("n".into())
+                note: Some("n".into()),
+                agent_keyword: None
             })),
             r#"{"sent":false,"reason":"recipients not on the allowed list","blocked_recipients":["m@evil.example"],"forwarded_message_id":3,"draft_id":null,"note":"n"}"#
         );
@@ -196,7 +216,8 @@ mod tests {
                 blocked_recipients: vec!["m@evil.example".into()],
                 forwarded_message_id: None,
                 draft_id: Some(4),
-                note: None
+                note: None,
+                agent_keyword: None
             })),
             r#"{"sent":false,"reason":"recipients not on the allowed list","blocked_recipients":["m@evil.example"],"draft_id":4}"#
         );
@@ -210,6 +231,7 @@ mod tests {
                 attachments: 2,
                 forwarded_message_id: 7,
                 sent_copy: SentCopy::NotNeeded,
+                agent_keyword: None,
                 inline_images_skipped: Some(1)
             }))
             .unwrap(),
@@ -234,6 +256,43 @@ mod tests {
             })
             .unwrap(),
             r#"{"message_id":7,"processed":true,"server_keyword":"set"}"#
+        );
+    }
+
+    #[test]
+    fn agent_keyword_sits_behind_sent_copy_and_is_left_out_when_none() {
+        assert_eq!(
+            serde_json::to_string(&SendResult::Sent(MailSent {
+                recipients: 1,
+                sent_copy: SentCopy::Saved,
+                agent_keyword: Some(AgentKeyword::Failed),
+                draft: None
+            }))
+            .unwrap(),
+            r#"{"sent":true,"recipients":1,"sent_copy":"saved","agent_keyword":"failed"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&ForwardResult::Forwarded(Forwarded {
+                recipients: 1,
+                attachments: 0,
+                forwarded_message_id: 7,
+                sent_copy: SentCopy::Saved,
+                agent_keyword: Some(AgentKeyword::Set),
+                inline_images_skipped: None
+            }))
+            .unwrap(),
+            r#"{"sent":true,"recipients":1,"attachments":0,"forwarded_message_id":7,"sent_copy":"saved","agent_keyword":"set"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&SendResult::NotSent(NotSent {
+                blocked_recipients: vec!["m@evil.example".into()],
+                forwarded_message_id: None,
+                draft_id: Some(4),
+                note: None,
+                agent_keyword: Some(AgentKeyword::Failed)
+            }))
+            .unwrap(),
+            r#"{"sent":false,"reason":"recipients not on the allowed list","blocked_recipients":["m@evil.example"],"draft_id":4,"agent_keyword":"failed"}"#
         );
     }
 }

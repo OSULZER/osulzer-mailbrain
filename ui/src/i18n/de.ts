@@ -203,6 +203,9 @@ export const de = {
   'msg.processed_was_not': 'War nicht als bearbeitet markiert',
   'msg.keyword_failed': 'Schlagwort am Server nicht gesetzt',
   'msg.keyword_partial': 'Schlagwort nur teilweise am Server gesetzt',
+  'msg.agent_keyword_failed': 'Schlagwort für Agent-Mails am Server nicht gesetzt',
+  'msg.agent_keyword_invalid':
+    'Das Schlagwort darf nur die Buchstaben A bis Z, Ziffern und die Zeichen - _ $ enthalten und höchstens 64 Zeichen lang sein.',
   'msg.style_saved_formal': 'Schreibstil formell gespeichert',
   'msg.style_saved_personal': 'Schreibstil persönlich gespeichert',
   'msg.undone': 'Rückgängig gemacht',

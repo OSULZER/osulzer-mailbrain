@@ -141,12 +141,14 @@ pub struct Account {
     pub instructions: Option<String>,
     /// `mark_processed` also sets the IMAP keyword `$Bearbeitet` on the server.
     pub processed_keyword: bool,
+    /// IMAP keyword added to agent drafts and agent Sent copies; `None` = none.
+    pub agent_keyword: Option<String>,
 }
 
 const COLUMNS: &str = "id, address, imap_host, imap_port, imap_security, username, auth_type, \
                        permission_level, sync_state, last_sync_at, last_error, created_at, \
                        smtp_host, smtp_port, smtp_security, display_name, instructions, \
-                       processed_keyword";
+                       processed_keyword, agent_keyword";
 
 fn from_row(r: &Row) -> Result<Account> {
     let smtp = match (
@@ -178,6 +180,7 @@ fn from_row(r: &Row) -> Result<Account> {
         display_name: r.get(15)?,
         instructions: r.get(16)?,
         processed_keyword: r.get(17)?,
+        agent_keyword: r.get(18)?,
     })
 }
 
@@ -316,6 +319,34 @@ pub fn set_processed_keyword(c: &Connection, id: i64, on: bool) -> Result<()> {
     let n = c.execute(
         "UPDATE accounts SET processed_keyword = ?1 WHERE id = ?2",
         params![on, id],
+    )?;
+    if n == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
+/// Longest agent keyword in bytes (the characters are all ASCII).
+pub const AGENT_KEYWORD_MAX: usize = 64;
+
+/// An IMAP keyword (atom) the user may choose: 1 to 64 ASCII letters, digits, `-`, `_` or `$`.
+pub fn valid_agent_keyword(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= AGENT_KEYWORD_MAX
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'$'))
+}
+
+/// Sets or clears (`None`) the agent keyword. The value is stored as given (no trimming).
+pub fn set_agent_keyword(c: &Connection, id: i64, keyword: Option<&str>) -> Result<()> {
+    if let Some(k) = keyword {
+        if !valid_agent_keyword(k) {
+            return Err(Error::Invalid(format!("agent keyword: {k}")));
+        }
+    }
+    let n = c.execute(
+        "UPDATE accounts SET agent_keyword = ?1 WHERE id = ?2",
+        params![keyword, id],
     )?;
     if n == 0 {
         return Err(Error::NotFound);
@@ -585,6 +616,66 @@ mod tests {
                 set_processed_keyword(c, 999, true),
                 Err(Error::NotFound)
             ));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn agent_keyword_is_none_by_default_set_and_cleared() {
+        let db = Db::open_in_memory().unwrap();
+        db.write(|c| {
+            let id = insert(c, &new_account("a@x.de"), 1)?;
+            let other = insert(c, &new_account("b@x.de"), 1)?;
+            assert_eq!(get(c, id)?.agent_keyword, None);
+            set_agent_keyword(c, id, Some("Agent_2-x"))?;
+            assert_eq!(get(c, id)?.agent_keyword.as_deref(), Some("Agent_2-x"));
+            assert_eq!(get(c, other)?.agent_keyword, None);
+            set_agent_keyword(c, id, Some("$label1"))?;
+            assert_eq!(get(c, id)?.agent_keyword.as_deref(), Some("$label1"));
+            set_agent_keyword(c, id, None)?;
+            assert_eq!(get(c, id)?.agent_keyword, None);
+            assert!(matches!(
+                set_agent_keyword(c, 999, Some("x")),
+                Err(Error::NotFound)
+            ));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn agent_keyword_rule() {
+        let max = "x".repeat(64);
+        for ok in ["A", "Agent", "$label1", "a-b_c", max.as_str()] {
+            assert!(valid_agent_keyword(ok), "{ok}");
+        }
+        let over = "x".repeat(65);
+        for bad in [
+            "",
+            " ",
+            "a b",
+            "Für",
+            "\\Seen",
+            "a(b",
+            "a%",
+            "a*",
+            "a\"b",
+            "a]",
+            "a{",
+            over.as_str(),
+        ] {
+            assert!(!valid_agent_keyword(bad), "{bad}");
+        }
+        let db = Db::open_in_memory().unwrap();
+        db.write(|c| {
+            let id = insert(c, &new_account("a@x.de"), 1)?;
+            set_agent_keyword(c, id, Some("Agent"))?;
+            assert!(matches!(
+                set_agent_keyword(c, id, Some("a b")),
+                Err(Error::Invalid(_))
+            ));
+            assert_eq!(get(c, id)?.agent_keyword.as_deref(), Some("Agent"));
             Ok(())
         })
         .unwrap();

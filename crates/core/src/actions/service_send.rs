@@ -3,7 +3,7 @@
 use super::*;
 use crate::actions::allowed;
 use crate::actions::prepare::{prepare_draft, stored_lang};
-use crate::actions::results::{MailSent, NotSent, SendResult, SentCopy, SentDraft};
+use crate::actions::results::{AgentKeyword, MailSent, NotSent, SendResult, SentCopy, SentDraft};
 use crate::db::drafts::Draft;
 use crate::util::unix_now;
 
@@ -25,6 +25,7 @@ pub(super) enum Submitted {
     Blocked(ActionOutcome<NotSent>),
     Sent {
         copy: SentCopy,
+        keyword: Option<AgentKeyword>,
         removal: Option<Result<(), &'static str>>,
         marked: Option<bool>,
     },
@@ -111,16 +112,17 @@ impl ActionService {
             }
         };
 
-        let (copy, removal, marked) = match self
+        let (copy, keyword, removal, marked) = match self
             .submit(&account, &composed, new_draft, existing.as_ref(), now)
             .await?
         {
             Submitted::Blocked(outcome) => return Ok(outcome.map(SendResult::NotSent)),
             Submitted::Sent {
                 copy,
+                keyword,
                 removal,
                 marked,
-            } => (copy, removal, marked),
+            } => (copy, keyword, removal, marked),
         };
 
         let n = composed.envelope_recipients.len();
@@ -130,6 +132,9 @@ impl ActionService {
         }
         if copy == SentCopy::Failed {
             summary = with_note(summary, Code::SentCopyFailed);
+        }
+        if keyword == Some(AgentKeyword::Failed) {
+            summary = with_note(summary, Code::AgentKeywordFailed);
         }
         if matches!(removal, Some(Err(_))) {
             summary = with_note(summary, Code::DraftNotRemoved);
@@ -149,6 +154,7 @@ impl ActionService {
             result: SendResult::Sent(MailSent {
                 recipients: n,
                 sent_copy: copy,
+                agent_keyword: keyword,
                 draft,
             }),
             undo: None,
@@ -201,12 +207,13 @@ impl ActionService {
             }
             None => None,
         };
-        let (copy, removal) = self
+        let (copy, keyword, removal) = self
             .after_send(account, &password, composed, found.as_ref())
             .await;
         self.changed(account_id);
         Ok(Submitted::Sent {
             copy,
+            keyword,
             removal,
             marked,
         })
@@ -239,16 +246,17 @@ impl ActionService {
             .as_ref()
             .and_then(|d| d.forward_of)
             .or(existing.and_then(|d| d.forward_of));
-        let (summary, draft_id, note) = match (new_draft, existing) {
+        let (summary, draft_id, note, keyword) = match (new_draft, existing) {
             (Some(d), _) => match self.save_draft(account, composed, d).await {
-                Ok(Some(id)) => (blocked_summary(Code::DraftCreated), Some(id), None),
-                Ok(None) => (
+                Ok((Some(id), k)) => (blocked_summary(Code::DraftCreated), Some(id), None, k),
+                Ok((None, k)) => (
                     blocked_summary(Code::LocalPending),
                     None,
                     Some(format!(
                         "{LOCAL_PENDING_EN} The draft is in the drafts folder, but no local \
                          draft id is available."
                     )),
+                    k,
                 ),
                 Err(e) => {
                     return Err(ActionRefusal::BlockedDraftNotSaved {
@@ -257,8 +265,13 @@ impl ActionService {
                     })
                 }
             },
-            (None, Some(d)) => (blocked_summary(Code::DraftKept), Some(d.id), None),
+            (None, Some(d)) => (blocked_summary(Code::DraftKept), Some(d.id), None, None),
             (None, None) => unreachable!("a send has a new or an existing draft"),
+        };
+        let summary = if keyword == Some(AgentKeyword::Failed) {
+            with_note(summary, Code::AgentKeywordFailed)
+        } else {
+            summary
         };
         Ok(ActionOutcome {
             summary,
@@ -267,6 +280,7 @@ impl ActionService {
                 forwarded_message_id,
                 draft_id,
                 note,
+                agent_keyword: keyword,
             },
             undo: None,
             account_id: account.id,
@@ -318,10 +332,14 @@ impl ActionService {
         password: &str,
         composed: &Composed,
         draft: Option<&FoundDraft>,
-    ) -> (SentCopy, Option<Result<(), &'static str>>) {
+    ) -> (
+        SentCopy,
+        Option<AgentKeyword>,
+        Option<Result<(), &'static str>>,
+    ) {
         let gmail_host = account.imap_host.eq_ignore_ascii_case("imap.gmail.com");
         if gmail_host && draft.is_none() {
-            return (SentCopy::NotNeeded, None);
+            return (SentCopy::NotNeeded, None, None);
         }
         let account_id = account.id;
         let sent = self
@@ -336,15 +354,21 @@ impl ActionService {
                 } else {
                     SentCopy::Failed
                 };
-                return (copy, draft.map(|_| Err(KEPT_FAILED)));
+                return (copy, None, draft.map(|_| Err(KEPT_FAILED)));
             }
         };
         let caps = conn.capabilities().await.unwrap_or_default();
+        let mut keyword = None;
         let copy = if gmail_host || caps.gmail {
             SentCopy::NotNeeded
         } else if let Some(sent) = &sent {
-            match conn.append(&sent.path, &[SEEN], &composed.bytes).await {
-                Ok(_) => SentCopy::Saved,
+            let (r, k) =
+                append_agent_mail(&mut *conn, account, &sent.path, &[SEEN], &composed.bytes).await;
+            match r {
+                Ok(_) => {
+                    keyword = k;
+                    SentCopy::Saved
+                }
                 Err(_) => SentCopy::Failed,
             }
         } else {
@@ -360,6 +384,6 @@ impl ActionService {
             ),
         };
         conn.logout().await;
-        (copy, removal)
+        (copy, keyword, removal)
     }
 }
