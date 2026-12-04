@@ -3,7 +3,7 @@
 
 use mailbrain_core::actions::refusal::ActionRefusal;
 use mailbrain_core::actions::results::{
-    ForwardResult, Forwarded, MailSent, NotSent, SendResult, SentCopy, ServerKeyword,
+    AgentKeyword, ForwardResult, Forwarded, MailSent, NotSent, SendResult, SentCopy, ServerKeyword,
 };
 use mailbrain_core::actions::service::{ForwardRequest, NewMail, SendRequest, SignatureChoice};
 use mailbrain_core::attachments::service::attachment_owner;
@@ -409,16 +409,29 @@ fn with_note(mut message: String, result: &Value) -> String {
     message
 }
 
-/// `<what> saved in the drafts folder (draft_id N). It was not sent.`
+/// What the agent hears when the server refused the agent keyword on a draft.
+const DRAFT_KEYWORD_NOTE: &str =
+    " The keyword for agent mail could not be set on the mail server; the draft was saved without it.";
+
+/// The same for the copy in the Sent folder.
+const COPY_KEYWORD_NOTE: &str =
+    " The keyword for agent mail could not be set on the mail server; the copy in the Sent folder was saved without it.";
+
+/// `<what> saved in the drafts folder (draft_id N). It was not sent.`, then the notes (local
+/// state pending, refused agent keyword).
 fn draft_message(what: &str, result: &Value) -> String {
     let id = match result.get("draft_id").and_then(Value::as_i64) {
         Some(id) => format!(" (draft_id {id})"),
         None => String::new(),
     };
-    with_note(
+    let mut message = with_note(
         format!("{what} saved in the drafts folder{id}. It was not sent."),
         result,
-    )
+    );
+    if result.get("agent_keyword").and_then(Value::as_str) == Some("failed") {
+        message.push_str(DRAFT_KEYWORD_NOTE);
+    }
+    message
 }
 
 struct MailParts {
@@ -552,6 +565,9 @@ fn sent_message(r: &MailSent) -> String {
         message.push(' ');
         message.push_str(&format::sentence(note));
     }
+    if r.agent_keyword == Some(AgentKeyword::Failed) {
+        message.push_str(COPY_KEYWORD_NOTE);
+    }
     message
 }
 
@@ -575,6 +591,9 @@ fn forwarded_message(r: &Forwarded) -> String {
     if r.sent_copy == SentCopy::Failed {
         message.push_str(" A copy could not be saved in the Sent folder.");
     }
+    if r.agent_keyword == Some(AgentKeyword::Failed) {
+        message.push_str(COPY_KEYWORD_NOTE);
+    }
     message
 }
 
@@ -594,6 +613,9 @@ fn not_sent_message(prefix: &str, r: &NotSent, draft_kept: bool) -> String {
     if let Some(note) = &r.note {
         message.push(' ');
         message.push_str(note);
+    }
+    if r.agent_keyword == Some(AgentKeyword::Failed) {
+        message.push_str(DRAFT_KEYWORD_NOTE);
     }
     message
 }
@@ -808,8 +830,107 @@ fn keyword_note(state: ServerKeyword) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::keyword_note;
-    use mailbrain_core::actions::results::ServerKeyword;
+    use super::{
+        draft_message, forwarded_message, keyword_note, not_sent_message, sent_message,
+        COPY_KEYWORD_NOTE, DRAFT_KEYWORD_NOTE,
+    };
+    use mailbrain_core::actions::results::{
+        AgentKeyword, Forwarded, MailSent, NotSent, SentCopy, ServerKeyword,
+    };
+    use serde_json::json;
+
+    const SAVED: &str = "Draft saved in the drafts folder (draft_id 3). It was not sent.";
+
+    #[test]
+    fn a_refused_keyword_adds_a_note_to_the_draft_answer() {
+        let draft = |k: serde_json::Value| {
+            let mut r = json!({"draft_id": 3});
+            if !k.is_null() {
+                r["agent_keyword"] = k;
+            }
+            draft_message("Draft", &r)
+        };
+        assert_eq!(
+            draft(json!("failed")),
+            format!("{SAVED}{DRAFT_KEYWORD_NOTE}")
+        );
+        assert_eq!(draft(json!("set")), SAVED);
+        assert_eq!(draft(json!(null)), SAVED);
+    }
+
+    fn sent(k: Option<AgentKeyword>) -> MailSent {
+        MailSent {
+            recipients: 1,
+            sent_copy: SentCopy::Saved,
+            agent_keyword: k,
+            draft: None,
+        }
+    }
+
+    fn forwarded(k: Option<AgentKeyword>) -> Forwarded {
+        Forwarded {
+            recipients: 1,
+            attachments: 0,
+            forwarded_message_id: 7,
+            sent_copy: SentCopy::Saved,
+            agent_keyword: k,
+            inline_images_skipped: None,
+        }
+    }
+
+    #[test]
+    fn a_refused_keyword_adds_a_note_to_the_sent_and_forward_answers() {
+        let plain = sent_message(&sent(None));
+        assert_eq!(plain, "Sent to 1 recipient.");
+        assert_eq!(sent_message(&sent(Some(AgentKeyword::Set))), plain);
+        assert_eq!(
+            sent_message(&sent(Some(AgentKeyword::Failed))),
+            format!("{plain}{COPY_KEYWORD_NOTE}")
+        );
+        let plain = forwarded_message(&forwarded(None));
+        assert_eq!(plain, "Forwarded to 1 recipient.");
+        assert_eq!(
+            forwarded_message(&forwarded(Some(AgentKeyword::Set))),
+            plain
+        );
+        assert_eq!(
+            forwarded_message(&forwarded(Some(AgentKeyword::Failed))),
+            format!("{plain}{COPY_KEYWORD_NOTE}")
+        );
+    }
+
+    #[test]
+    fn a_refused_keyword_adds_a_note_after_the_not_sent_note() {
+        let not_sent = |k, note: Option<&str>| NotSent {
+            blocked_recipients: vec!["m@evil.example".into()],
+            forwarded_message_id: None,
+            draft_id: Some(4),
+            note: note.map(Into::into),
+            agent_keyword: k,
+        };
+        let plain = not_sent_message("Not sent", &not_sent(None, None), false);
+        assert_eq!(
+            not_sent_message("Not sent", &not_sent(Some(AgentKeyword::Set), None), false),
+            plain
+        );
+        assert_eq!(
+            not_sent_message(
+                "Not sent",
+                &not_sent(Some(AgentKeyword::Failed), None),
+                false
+            ),
+            format!("{plain}{DRAFT_KEYWORD_NOTE}")
+        );
+        let with = not_sent_message(
+            "Not sent",
+            &not_sent(Some(AgentKeyword::Failed), Some("Pending.")),
+            false,
+        );
+        assert!(
+            with.ends_with(&format!(" Pending.{DRAFT_KEYWORD_NOTE}")),
+            "{with}"
+        );
+    }
 
     #[test]
     fn every_state_has_its_exact_sentence() {

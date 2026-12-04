@@ -43,6 +43,7 @@
     "allow-set-general-instructions",
     "allow-set-account-instructions",
     "allow-set-processed-keyword",
+    "allow-set-agent-keyword",
     "allow-mark-all-processed",
     "allow-get-style-settings",
     "allow-set-style-generator",

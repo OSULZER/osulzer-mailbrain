@@ -470,6 +470,7 @@ pub fn run() {
             commands::settings_commands::instructions::set_general_instructions,
             commands::settings_commands::instructions::set_account_instructions,
             commands::settings_commands::account::set_processed_keyword,
+            commands::settings_commands::account::set_agent_keyword,
             commands::settings_commands::account::mark_all_processed,
             commands::style_commands::get_style_settings,
             commands::style_commands::set_style_generator,
