@@ -849,6 +849,45 @@ async fn a_forward_marks_the_sent_copy() {
 }
 
 #[tokio::test]
+async fn a_forward_with_a_refused_keyword_saves_the_sent_copy_without_it() {
+    let f = fx();
+    f.allow("@firma.at");
+    f.agent_keyword(Some("Agent"));
+    f.state().reject_keywords = true;
+    let o = f
+        .svc
+        .forward(
+            ForwardRequest {
+                include_attachments: false,
+                ..req(&f, &["chef@firma.at"], &[], &[])
+            },
+            &f.g(),
+        )
+        .await
+        .unwrap();
+    match &o.result {
+        crate::actions::results::ForwardResult::Forwarded(r) => {
+            assert_eq!(
+                r.agent_keyword,
+                Some(crate::actions::results::AgentKeyword::Failed)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        f.appended(),
+        vec![("Gesendet".to_string(), vec!["\\Seen".to_string()])]
+    );
+    assert_eq!(
+        o.summary,
+        with_note(
+            UiMessage::new(Code::Forwarded).with("n", 1),
+            Code::AgentKeywordFailed
+        )
+    );
+}
+
+#[tokio::test]
 async fn a_blocked_forward_saves_a_marked_unread_draft() {
     let f = fx();
     f.agent_keyword(Some("Agent"));

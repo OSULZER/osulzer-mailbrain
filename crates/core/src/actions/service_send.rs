@@ -358,21 +358,17 @@ impl ActionService {
             }
         };
         let caps = conn.capabilities().await.unwrap_or_default();
-        let mut keyword = None;
-        let copy = if gmail_host || caps.gmail {
-            SentCopy::NotNeeded
+        let (copy, keyword) = if gmail_host || caps.gmail {
+            (SentCopy::NotNeeded, None)
         } else if let Some(sent) = &sent {
             let (r, k) =
                 append_agent_mail(&mut *conn, account, &sent.path, &[SEEN], &composed.bytes).await;
             match r {
-                Ok(_) => {
-                    keyword = k;
-                    SentCopy::Saved
-                }
-                Err(_) => SentCopy::Failed,
+                Ok(_) => (SentCopy::Saved, k),
+                Err(_) => (SentCopy::Failed, None),
             }
         } else {
-            SentCopy::Failed
+            (SentCopy::Failed, None)
         };
         let removal = match draft {
             None => None,

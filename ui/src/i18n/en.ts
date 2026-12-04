@@ -207,7 +207,7 @@ export const en: Record<Key, string> = {
   'msg.keyword_partial': 'Keyword only partly set on the server',
   'msg.agent_keyword_failed': 'Keyword for agent mail not set on the server',
   'msg.agent_keyword_invalid':
-    'The keyword may only contain the letters A to Z, digits and the characters - _ $, and at most 64 characters.',
+    'The keyword may only contain the letters A to Z, digits and the characters - _ $, and be at most 64 characters long.',
   'msg.style_saved_formal': 'Writing style saved: formal',
   'msg.style_saved_personal': 'Writing style saved: informal (first name)',
   'msg.undone': 'Undone',

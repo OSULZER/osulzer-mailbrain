@@ -102,12 +102,15 @@ export function createAgentKeywordSection(ctx: AccountContext): SectionBuilder {
     const err = sectionError('agent_keyword');
     const input = textInput();
     input.value = s.agent_keyword ?? '';
-    input.maxLength = 64;
     input.spellcheck = false;
     const saved = s.agent_keyword ?? '';
     input.addEventListener('change', () => {
       const value = input.value.trim();
-      if (value === saved) return;
+      if (value === saved) {
+        // Back to the saved value: an earlier validation error no longer applies.
+        setSectionError('agent_keyword', null);
+        return;
+      }
       if (value === '') {
         void run(() => api.setAgentKeyword(accountId, null), 'agent_keyword', { keep: false });
         return;

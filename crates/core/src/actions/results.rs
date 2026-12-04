@@ -21,6 +21,8 @@ pub enum SentCopy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentKeyword {
+    /// The server accepted the append with the keyword. Servers may still drop an unknown
+    /// keyword silently (RFC 3501 only says they SHOULD accept it), so this is not proof.
     Set,
     /// The server refused the keyword; the mail was stored without it.
     Failed,

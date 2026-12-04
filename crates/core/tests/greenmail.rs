@@ -852,16 +852,17 @@ async fn e2e_send_saved_draft_removes_it_from_drafts() {
 
 #[tokio::test]
 #[ignore]
-async fn e2e_level_below_needed_changes_nothing() {
+async fn e2e_agent_level_below_needed_changes_nothing() {
     let f = write::setup().await;
-    let acc = f.acc;
-    f.db.write(|c| accounts::set_permission_level(c, acc, 2))
-        .unwrap();
-    let r = f
-        .svc
-        .archive(f.inbox_message(), None, &Grants::Unrestricted)
-        .await;
-    assert!(matches!(r, Err(ActionRefusal::Permission { .. })), "{r:?}");
+    let grants = Grants::Client {
+        client_id: 1,
+        levels: [(f.acc, 2)].into(),
+    };
+    let r = f.svc.archive(f.inbox_message(), None, &grants).await;
+    assert!(
+        matches!(r, Err(ActionRefusal::Permission { needed: 3, have: 2 })),
+        "{r:?}"
+    );
     assert_eq!(write::subjects(&f.user, "Archive").await.len(), 0);
     assert_eq!(write::subjects(&f.user, "INBOX").await.len(), 1);
 }

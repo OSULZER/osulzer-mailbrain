@@ -1356,6 +1356,22 @@ test('an invalid agent keyword is refused without a call', async () => {
   expect(alerts(agentKwSection(root))).toEqual([]);
 });
 
+test('typing the saved keyword again clears an earlier validation error', async () => {
+  const { root } = await open(base({ agent_keyword: 'Agent' }));
+  typeAgentKw(root, 'a b');
+  await settle();
+  expect(alerts(agentKwSection(root))).toEqual([AGENT_KW_INVALID]);
+  typeAgentKw(root, 'Agent');
+  await settle();
+  expect(alerts(agentKwSection(root))).toEqual([]);
+  expect(api.setAgentKeyword).not.toHaveBeenCalled();
+});
+
+test('the agent keyword field does not cut off long input silently', async () => {
+  const { root } = await open();
+  expect(agentKwInput(root).hasAttribute('maxlength')).toBe(false);
+});
+
 test('an unchanged agent keyword saves nothing', async () => {
   const { root } = await open(base({ agent_keyword: 'Agent' }));
   typeAgentKw(root, ' Agent ');

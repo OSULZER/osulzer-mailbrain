@@ -2329,16 +2329,19 @@ async fn a_refused_keyword_saves_the_sent_copy_without_it() {
 async fn a_refusal_for_another_reason_is_reported_after_one_retry() {
     let f = fx();
     f.agent_keyword(Some("Agent"));
-    for _ in 0..2 {
+    for text in ["NO first", "NO [OVERQUOTA] second"] {
         f.state()
             .appends
-            .push_back(Err(ActionError::Rejected("NO [OVERQUOTA]".into())));
+            .push_back(Err(ActionError::Rejected(text.into())));
     }
     let r = f
         .svc
         .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
         .await;
-    assert!(r.is_err(), "{r:?}");
+    assert!(
+        matches!(&r, Err(ActionRefusal::Rejected(t)) if t == "NO [OVERQUOTA] second"),
+        "{r:?}"
+    );
     assert_eq!(f.appends_made(), 2);
     let n: i64 =
         f.db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM drafts", [], |r| r.get(0))?))
