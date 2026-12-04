@@ -203,6 +203,29 @@ export interface McpClient {
   revoked_at: number | null;
 }
 
+/** Level per agent and mailbox: 0 no access, 1 read, 2 drafts, 3 full. */
+export type AccessLevel = 0 | 1 | 2 | 3;
+
+/** Mirrors `AgentAccess` (src-tauri/src/commands.rs): one live agent on one mailbox. */
+export interface AgentAccess {
+  client_id: number;
+  name: string;
+  level: AccessLevel;
+}
+
+/** Mirrors `AccountAccess`: one mailbox for one agent. */
+export interface AccountAccess {
+  account_id: number;
+  address: string;
+  level: AccessLevel;
+}
+
+/** Grant requested when an agent is created (camelCase: it is a command argument). */
+export interface AccessGrant {
+  accountId: number;
+  level: AccessLevel;
+}
+
 /** Mirrors `CreatedClient`; `token` exists only in this one answer. */
 export interface CreatedClient {
   client: McpClient;
@@ -355,7 +378,17 @@ export const api = {
   markActivitySeen: (id: number) => invoke<void>('mark_activity_seen', { id }),
   getMessageView: (messageId: number) => invoke<MessageView>('get_message_view', { messageId }),
   listMcpClients: () => invoke<McpClient[]>('list_mcp_clients'),
-  createMcpClient: (name: string) => invoke<CreatedClient>('create_mcp_client', { name }),
+  /** `access` defaults to no grants; the agent then sees no mailbox. */
+  createMcpClient: (name: string, access: AccessGrant[] = []) =>
+    invoke<CreatedClient>('create_mcp_client', { name, access }),
+  /** Every live agent with its level on the mailbox (0 = none), sorted by name. */
+  getAccountAccess: (accountId: number) =>
+    invoke<AgentAccess[]>('get_account_access', { accountId }),
+  /** Every mailbox with the agent's level on it (0 = none). */
+  getClientAccess: (clientId: number) => invoke<AccountAccess[]>('get_client_access', { clientId }),
+  /** Level 0 removes the grant. */
+  setAccess: (clientId: number, accountId: number, level: AccessLevel) =>
+    invoke<void>('set_access', { clientId, accountId, level }),
   revokeMcpClient: (clientId: number) => invoke<void>('revoke_mcp_client', { clientId }),
   getLanguage: () => invoke<LanguageInfo>('get_language'),
   setUiLanguage: (setting: UiLanguageSetting) =>
