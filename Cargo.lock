@@ -5276,7 +5276,7 @@ dependencies = [
 
 [[package]]
 name = "mailbrain"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "auto-launch",
@@ -5299,7 +5299,7 @@ dependencies = [
 
 [[package]]
 name = "mailbrain-backends"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -5316,7 +5316,7 @@ dependencies = [
 
 [[package]]
 name = "mailbrain-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-imap",
  "async-trait",
@@ -5356,7 +5356,7 @@ dependencies = [
 
 [[package]]
 name = "mailbrain-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "dirs 7.0.0",
