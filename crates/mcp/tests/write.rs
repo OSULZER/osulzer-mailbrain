@@ -154,8 +154,8 @@ async fn a_level_1_account_refuses_every_write_tool() {
         assert_eq!(
             call_err(&client, tool, args).await,
             format!(
-                "This account allows level 1 actions only; {tool} needs level {needed}. The \
-                 user can raise the level in the Mailbrain app."
+                "Your access to this mailbox allows level 1 actions only; {tool} needs level \
+                 {needed}. The user can raise the level in the Mailbrain app."
             )
         );
     }
@@ -184,14 +184,14 @@ async fn level_2_allows_drafts_only_and_a_downgrade_refuses_the_next_call() {
     call_json(&client, "create_draft", args[0].1.clone()).await;
     assert_eq!(
         call_err(&client, "move_email", args[3].1.clone()).await,
-        "This account allows level 2 actions only; move_email needs level 3. The user can \
-         raise the level in the Mailbrain app."
+        "Your access to this mailbox allows level 2 actions only; move_email needs level 3. \
+         The user can raise the level in the Mailbrain app."
     );
     fx.level(1);
     assert_eq!(
         call_err(&client, "create_draft", args[0].1.clone()).await,
-        "This account allows level 1 actions only; create_draft needs level 2. The user can \
-         raise the level in the Mailbrain app."
+        "Your access to this mailbox allows level 1 actions only; create_draft needs level 2. \
+         The user can raise the level in the Mailbrain app."
     );
 }
 
@@ -738,10 +738,11 @@ async fn list_accounts_shows_signatures_and_the_allowed_recipient_count() {
             let id = signatures::create(c, fx.acc, "Büro", "Gruß, A", Some("<b>A</b>"), 1)?;
             recipients::add(c, fx.acc, "eva@x.de", 1)?;
             recipients::add(c, fx.acc, "@firma.at", 1)?;
-            accounts::set_permission_level(c, fx.acc, 2)?;
             Ok(id)
         })
         .unwrap();
+    // the agent's own level, not the mailbox column (still 1)
+    fx.level(2);
     let client = fx.connect().await;
     let r = call_json(&client, "list_accounts", json!({})).await;
     let a = &r["accounts"][0];
@@ -757,6 +758,7 @@ async fn list_accounts_shows_signatures_and_the_allowed_recipient_count() {
 
 /// A second account with one folder; returns the folder id.
 fn other_account_folder(fx: &Fx) -> i64 {
+    use mailbrain_core::db::access;
     use mailbrain_core::db::accounts::{ImapSecurity, NewAccount};
     use mailbrain_core::db::folders;
     fx.db
@@ -773,7 +775,8 @@ fn other_account_folder(fx: &Fx) -> i64 {
                 },
                 1,
             )?;
-            accounts::set_permission_level(c, b, 3)?;
+            // the agent sees the other account, so the refusal is about the move itself
+            access::set(c, fx.client_id, b, 3)?;
             let f = folders::upsert(c, b, "Fremd", None)?;
             folders::set_state(c, f, 9, None, 0)?;
             Ok(f)

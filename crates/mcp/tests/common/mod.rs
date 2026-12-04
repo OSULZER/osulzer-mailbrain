@@ -16,15 +16,17 @@ use mailbrain_core::attachments::service::AttachmentService;
 use mailbrain_core::db::accounts::{
     self, ImapSecurity, NewAccount, SmtpSecurity, SmtpSettings, SyncState,
 };
+use mailbrain_core::db::attachments;
+use mailbrain_core::db::chunks;
 use mailbrain_core::db::folders::{self, FolderRole};
 use mailbrain_core::db::messages::{self, NewMessage};
 use mailbrain_core::db::queue::{self, STAGE_INDEX, STAGE_TEXT};
-use mailbrain_core::db::{activity, clients};
+use mailbrain_core::db::{access, activity, clients};
 use mailbrain_core::i18n::message::UiMessage;
 use mailbrain_core::index::embed::{FakeProvider, SharedEmbedder};
 use mailbrain_core::index::service::{run_embed_stage, run_index_stage};
 use mailbrain_core::index::vectors::MemoryStore;
-use mailbrain_core::mail::model::Address;
+use mailbrain_core::mail::model::{Address, PartInfo};
 use mailbrain_core::secrets::{self, SecretStore};
 use mailbrain_core::Db;
 use mailbrain_mcp::{McpDeps, McpServer, PATH};
@@ -60,6 +62,16 @@ pub struct Fx {
     pub smtp: Arc<FakeSmtp>,
     /// The folder `save_attachment` writes into.
     pub save_dir: std::path::PathBuf,
+}
+
+/// A second mailbox with one indexed mail (with an extracted attachment) that matches the
+/// fixture's search for "Rechnung"; see `Fx::mailbox_b`.
+pub struct MailboxB {
+    pub acc: i64,
+    pub inbox: i64,
+    pub mail: i64,
+    pub thread: i64,
+    pub attachment: i64,
 }
 
 /// Folder ids of `Fx::writable`.
@@ -104,8 +116,20 @@ fn add_mail(
 }
 
 pub async fn fx() -> Fx {
+    fx_with(false).await
+}
+
+/// The fixture on a database that went through migration 018: it is built, turned back into a
+/// schema-17 database (no grants table, the account at level 2, a second, revoked agent) and
+/// opened again, which runs the migration and its backfill.
+pub async fn fx_migrated() -> Fx {
+    fx_with(true).await
+}
+
+async fn fx_with(migrate: bool) -> Fx {
     let dir = tempfile::tempdir().unwrap();
-    let db = Db::open(&dir.path().join("mail.db")).unwrap();
+    let path = dir.path().join("mail.db");
+    let mut db = Db::open(&path).unwrap();
     let (acc, inbox, mail_a, mail_b, pending) = db
         .write(|c| {
             let acc = accounts::insert(
@@ -183,8 +207,38 @@ pub async fn fx() -> Fx {
         .await
         .unwrap();
     let (client, token) = db
-        .write(|c| clients::create(c, "Claude Desktop", 10))
+        .write(|c| {
+            let (client, token) = clients::create(c, "Claude Desktop", 10)?;
+            // the agent reads the fixture account; tests raise or drop the level
+            access::set(c, client.id, acc, 1)?;
+            Ok((client, token))
+        })
         .unwrap();
+    if migrate {
+        db.write(|c| {
+            let (gone, _) = clients::create(c, "Old Agent", 10)?;
+            clients::revoke(c, gone.id, 11)?;
+            accounts::set_permission_level(c, acc, 2)?;
+            // back to the schema of version 17: no grants table (018) and the processed mark
+            // per mail (before 019)
+            c.execute_batch(
+                "DROP TABLE client_account_access;
+                 DROP TABLE processed;
+                 CREATE TABLE processed (
+                   message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                   note TEXT,
+                   client_name TEXT NOT NULL,
+                   processed_at INTEGER NOT NULL
+                 );
+                 UPDATE meta SET value = '17' WHERE key = 'schema_version';
+                 PRAGMA user_version = 17;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        db = Db::open(&path).unwrap();
+    }
     let secrets = Arc::new(secrets::MemoryStore::default());
     secrets.set_password(acc, PASSWORD).unwrap();
     let imap: SharedFakeImap = Arc::new(std::sync::Mutex::new(FakeImapState {
@@ -244,12 +298,18 @@ pub async fn fx() -> Fx {
 }
 
 impl Fx {
-    /// Makes the account writable: the given permission level, SMTP settings, a known
+    /// Makes the account writable: the agent's level on it, SMTP settings, a known
     /// UIDVALIDITY for the inbox and the role folders. Returns the new folder ids.
     pub fn writable(&self, level: u8) -> WriteFx {
+        self.level(level);
+        self.write_folders()
+    }
+
+    /// SMTP settings, a known UIDVALIDITY for the inbox and the role folders, without
+    /// touching the agent's level. Returns the new folder ids.
+    pub fn write_folders(&self) -> WriteFx {
         self.db
             .write(|c| {
-                accounts::set_permission_level(c, self.acc, level)?;
                 accounts::set_smtp(
                     c,
                     self.acc,
@@ -276,10 +336,120 @@ impl Fx {
             .unwrap()
     }
 
+    /// The fixture agent's level on the fixture account (0 removes the grant).
     pub fn level(&self, level: u8) {
+        self.grant(self.client_id, self.acc, level);
+    }
+
+    /// Sets an agent's level on an account (0 removes the grant).
+    pub fn grant(&self, client_id: i64, account_id: i64, level: u8) {
         self.db
-            .write(|c| accounts::set_permission_level(c, self.acc, level))
+            .write(|c| access::set(c, client_id, account_id, level))
             .unwrap();
+    }
+
+    /// A new agent with the given grants; returns its id and token.
+    pub fn agent(&self, name: &str, grants: &[(i64, u8)]) -> (i64, String) {
+        self.db
+            .write(|c| {
+                let (client, token) = clients::create(c, name, 10)?;
+                for &(account, level) in grants {
+                    access::set(c, client.id, account, level)?;
+                }
+                Ok((client.id, token))
+            })
+            .unwrap()
+    }
+
+    /// Adds a second mailbox (no agent is granted it) with an indexed and embedded mail
+    /// about a "Rechnung" that has an extracted attachment.
+    pub async fn mailbox_b(&self) -> MailboxB {
+        let b = self
+            .db
+            .write(|c| {
+                let acc = accounts::insert(
+                    c,
+                    &NewAccount {
+                        address: "b@example.org".into(),
+                        imap_host: "imap.example.org".into(),
+                        imap_port: 993,
+                        imap_security: ImapSecurity::Tls,
+                        username: "b".into(),
+                        smtp: None,
+                    },
+                    1,
+                )?;
+                let inbox = folders::upsert(c, acc, "INBOX", Some(FolderRole::Inbox))?;
+                folders::set_state(c, inbox, 7, None, 1)?;
+                // uid 41: the message key differs from every fixture mail
+                let mail = add_mail(
+                    c,
+                    inbox,
+                    41,
+                    "Rechnung Musterfirma GmbH",
+                    Address {
+                        name: Some("Musterfirma GmbH".into()),
+                        addr: "buchhaltung@example.net".into(),
+                    },
+                    DATE_B,
+                    &[],
+                );
+                messages::set_body_text(c, mail, "Die Rechnung für April liegt bei.")?;
+                queue::enqueue_prio(c, "message", mail, STAGE_INDEX, DATE_B)?;
+                let part = PartInfo {
+                    part: "2".into(),
+                    mime_type: "text/plain".into(),
+                    charset: None,
+                    encoding: None,
+                    size: 20,
+                    filename: Some("rechnung-b.txt".into()),
+                    is_attachment: true,
+                    disposition: None,
+                };
+                attachments::sync_for_message(c, mail, &[part], Some(1), u64::MAX, |_, _| true)?;
+                let attachment: i64 = c.query_row(
+                    "SELECT id FROM attachments WHERE message_id = ?1",
+                    [mail],
+                    |r| r.get(0),
+                )?;
+                attachments::set_done(c, attachment, "Rechnungsbetrag 300 Euro", None, 1)?;
+                chunks::replace_for_attachment(
+                    c,
+                    attachment,
+                    mail,
+                    "Anhang: rechnung-b.txt",
+                    &["Rechnungsbetrag 300 Euro".to_string()],
+                )?;
+                Ok(MailboxB {
+                    acc,
+                    inbox,
+                    mail,
+                    // set by the index stage below
+                    thread: 0,
+                    attachment,
+                })
+            })
+            .unwrap();
+        while run_index_stage(&self.db, 0).unwrap() > 0 {}
+        run_embed_stage(
+            &self.db,
+            &self.deps.embedder,
+            self.deps.store.as_ref(),
+            1000,
+        )
+        .await
+        .unwrap();
+        let thread = self
+            .db
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT thread_id FROM messages WHERE id = ?1",
+                    [b.mail],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        MailboxB { thread, ..b }
     }
 
     pub fn imap(&self) -> std::sync::MutexGuard<'_, FakeImapState> {
@@ -305,9 +475,14 @@ impl Fx {
     }
 
     pub async fn connect(&self) -> RunningService<RoleClient, ClientConfig> {
+        self.connect_as(&self.token).await
+    }
+
+    /// Connects with another agent's token.
+    pub async fn connect_as(&self, token: &str) -> RunningService<RoleClient, ClientConfig> {
         mailbrain_core::tls::install_ring_provider();
         let cfg = StreamableHttpClientTransportConfig::with_uri(self.url())
-            .auth_header(self.token.clone());
+            .auth_header(token.to_string());
         ClientConfig::new(
             ClientCapabilities::default(),
             Implementation::new("test-client", "0.1.0"),

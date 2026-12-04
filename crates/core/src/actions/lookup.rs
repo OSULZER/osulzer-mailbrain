@@ -2,6 +2,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::access::Grants;
 use crate::db::folders::{self, Folder, FolderRole};
 use crate::mail::model::{Address, PartInfo};
 use crate::{Error, Result};
@@ -79,6 +80,54 @@ pub(crate) fn pick(
             .or((!locs.is_empty()).then_some(0))?,
     };
     Some(locs.swap_remove(i))
+}
+
+/// Why a caller may not act on a message or account: it does not see it (`Missing`, answered
+/// exactly like an unknown id) or sees it with a lower level than the action needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Denied {
+    Missing,
+    Level { have: u8 },
+}
+
+/// Level 0 is `Missing`; a level below `needed` is `Level`.
+pub(crate) fn require(
+    grants: &Grants,
+    account_id: i64,
+    needed: u8,
+) -> std::result::Result<(), Denied> {
+    match grants.level(account_id) {
+        0 => Err(Denied::Missing),
+        have if have < needed => Err(Denied::Level { have }),
+        _ => Ok(()),
+    }
+}
+
+/// Like `pick`, but only among locations in accounts where `grants` give at least `needed`
+/// (a message can live in several mailboxes). With none, the highest level among the visible
+/// accounts is `Level`; no visible account at all is `Missing`.
+pub(crate) fn pick_granted(
+    locs: Vec<Location>,
+    folder_id: Option<i64>,
+    account: Option<i64>,
+    needed: u8,
+    grants: &Grants,
+) -> std::result::Result<Location, Denied> {
+    let locs: Vec<Location> = locs
+        .into_iter()
+        .filter(|l| folder_id.is_none_or(|f| l.folder_id == f))
+        .filter(|l| account.is_none_or(|a| l.account_id == a))
+        .collect();
+    let best = locs.iter().map(|l| grants.level(l.account_id)).max();
+    let allowed: Vec<Location> = locs
+        .into_iter()
+        .filter(|l| grants.level(l.account_id) >= needed)
+        .collect();
+    match (pick(allowed, None, None), best) {
+        (Some(l), _) => Ok(l),
+        (None, Some(have)) if have >= 1 => Err(Denied::Level { have }),
+        (None, _) => Err(Denied::Missing),
+    }
 }
 
 /// The account's folder used for this role: the user's choice, else the server's

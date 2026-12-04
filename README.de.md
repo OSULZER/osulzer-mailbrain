@@ -19,8 +19,8 @@ Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, mac
 - **MCP-Server für Agents:** 22 Werkzeuge, um Mails, Unterhaltungen und Anhänge zu suchen, aufzulisten
   und zu lesen, Entwürfe und Antworten anzulegen, zu senden, mit Anhängen weiterzuleiten, zu
   verschieben, zu archivieren, in den Papierkorb zu legen, zu markieren und als bearbeitet zu vermerken
-- **Rechte-Stufen je Konto** (nur lesen, Entwürfe, voll) und eine Liste **erlaubter Empfänger**:
-  An andere senden Agents nie
+- **Rechte-Stufen je Agent und Konto** (kein Zugriff, nur lesen, Entwürfe, voll) und eine Liste
+  **erlaubter Empfänger**: An andere senden Agents nie
 - **Aktivitätsprotokoll** mit dem Namen des Agents bei jedem Aufruf; Verschieben, Archivieren,
   Papierkorb und Markierungen lassen sich 7 Tage lang rückgängig machen
 - **Schreibstil:** je Konto eine formelle und eine persönliche Schreibanleitung aus deinen gesendeten
@@ -74,7 +74,7 @@ Das AppImage aktualisiert sich selbst; beim `.deb` verweist Mailbrain stattdesse
    Übersicht unter **Details zu Abruf und Index** ein.
 
 Beim ersten Start führt ein kurzer Assistent durch Sprache, Anbieter, Anmeldung mit Verbindungstest,
-Indexierung und das Verbinden des ersten Agents:
+Indexierung und das Verbinden des ersten Agents (für das gerade verbundene Postfach ist Stufe 1 Nur lesen vorgewählt):
 
 <img src="docs/images/screenshot-wizard.png" width="800" alt="Einrichtungsassistent, Schritt Anmelden: Gmail-Adresse und App-Passwort eingetragen, der Verbindungstest meldet 1.840 Mails in 12 Ordnern und dass der Versand funktioniert">
 
@@ -83,10 +83,11 @@ Weitere Konten: **Einstellungen → Konten verwalten → Konto hinzufügen**.
 ## Agents verbinden
 
 In der Seitenleiste unter **Agents** einen Namen eingeben und **Agent hinzufügen** klicken. Mailbrain
-zeigt den Zugangsschlüssel einmal an, zusammen mit der fertigen Einrichtung zum Kopieren. Jeder Agent
+zeigt den Zugangsschlüssel einmal an, zusammen mit der fertigen Einrichtung zum Kopieren. Beim
+Hinzufügen wählst du, welche Postfächer der Agent sehen darf und mit welcher Stufe. Jeder Agent
 bekommt einen eigenen Schlüssel, den du dort jederzeit entziehen kannst.
 
-<img src="docs/images/screenshot-agents.png" width="800" alt="Seite Agents nach dem Hinzufügen eines Agents: der einmal angezeigte Zugangsschlüssel, der Befehl für Claude Code mit Schaltfläche zum Kopieren und das JSON für andere Clients mit Schaltfläche zum Kopieren">
+<img src="docs/images/screenshot-agents.png" width="800" alt="Seite Agents nach dem Hinzufügen eines Agents: der einmal angezeigte Zugangsschlüssel, der Befehl für Claude Code mit Schaltfläche zum Kopieren und das JSON für andere Clients mit Schaltfläche zum Kopieren und der Anfang des Formulars mit einer Stufe je Postfach">
 
 **Empfohlen: die stdio-Brücke** `mailbrain-mcp-stdio`, die mit der App installiert wird. Sie übersteht
 Neustarts und startet Mailbrain, wenn es nicht läuft. Claude Code (die App zeigt den vollen Pfad):
@@ -118,14 +119,24 @@ Ein guter erster Auftrag an den Agent: `get_instructions` aufrufen, dann `list_e
 `unprocessed_only` abarbeiten und jede Mail mit `mark_processed` abschließen. Vor dem ersten
 automatischen Durchlauf **Bisherige Mails als bearbeitet markieren** wählen (**Einstellungen**,
 Kontoseite **Bearbeitet-Markierung**), damit der Agent nicht den ganzen Posteingang abarbeitet.
+Die Bearbeitet-Markierung gehört zum Postfach: Jeder Agent, der das Postfach sehen darf, sieht sie,
+ein Agent ohne Zugriff darauf nicht.
 
 ## Rechte-Stufen und erlaubte Empfänger
 
-Einstellbar je Konto unter **Einstellungen → Rechte & Empfänger**. Neue Konten starten auf Stufe 1;
-eine höhere Stufe muss man bestätigen. Die Stufe wird bei jedem Aufruf geprüft.
+Jeder Agent hat für jedes Konto seine eigene Stufe. So kann ein „Second Brain“-Agent ein Postfach nur
+lesen, während ein Schreib-Agent im selben Postfach Entwürfe anlegen darf. Neue Agents starten ohne
+Zugriff, und ein Postfach ohne Freigabe ist für den Agent unsichtbar. Die Stufen stellst du beim
+Hinzufügen eines Agents ein (der Assistent beim ersten Start wählt für das gerade verbundene Postfach
+vorab 1 Nur lesen), später auf der Seite **Agents** oder je Konto unter **Einstellungen →
+Rechte & Empfänger**. Die Stufen 0 bis 2 gelten sofort; die Stufe 3 Voll muss man an jeder dieser
+Stellen erst bestätigen. Die Stufe wird bei jedem Aufruf geprüft.
+Beim Update von einer älteren Version behält jeder Agent die Stufe, die sein Konto vorher hatte, damit
+bestehende Einrichtungen weiter funktionieren.
 
 | Stufe | Agents dürfen |
 |---|---|
+| 0 Kein Zugriff | nichts; das Konto erscheint für den Agent nicht |
 | 1 Nur lesen | Mails, Unterhaltungen und Anhangstext suchen und lesen, Anweisungen und Stilproben lesen, Mails als bearbeitet markieren |
 | 2 Entwürfe anlegen | zusätzlich Entwürfe und Antwortentwürfe anlegen, Anhänge in einen Ordner speichern, Schreibanleitungen speichern |
 | 3 Voll: senden, verschieben, markieren, Papierkorb | zusätzlich senden, weiterleiten, verschieben, archivieren, in den Papierkorb legen, gelesen und markiert setzen |

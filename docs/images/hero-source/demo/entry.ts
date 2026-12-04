@@ -96,6 +96,9 @@ async function drive(): Promise<void> {
       await click('#nav-agents');
       const input = await waitFor<HTMLInputElement>('#agent-name');
       input.value = 'Cursor';
+      // The new agent may read the first mailbox, so its key panel shows no "sees no mailbox" note.
+      const first = document.querySelector<HTMLSelectElement>('form.add-agent select')!;
+      first.value = '1';
       input.form!.requestSubmit();
       await waitFor('.token-panel .snippet');
       await waitFor('.clients .client + .client');

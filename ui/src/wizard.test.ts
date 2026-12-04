@@ -321,7 +321,7 @@ test('the agent step creates a key and shows the command with the bridge path an
   expect(input('wizard-agent-name').value).toBe('Claude Code');
   btn('Schlüssel erstellen').click();
   await settle();
-  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code');
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', [{ accountId: 1, level: 1 }]);
   const text = root.textContent!;
   expect(text).toContain('claude mcp add mailbrain --env MAILBRAIN_TOKEN=mb_secret -- "C:\\Programme\\Mailbrain\\mailbrain-mcp-stdio.exe"');
   expect(text).toContain('"mcpServers"');
@@ -527,4 +527,89 @@ test('without a bridge and without a server the agent step shows the key and a m
   expect(root.textContent).toContain('mb_secret');
   expect(root.textContent).not.toContain('claude mcp add');
   expect(root.textContent).toContain('MCP-Server');
+});
+
+test('wizard_preselects_read_for_the_new_mailbox', async () => {
+  vi.mocked(api.getStatus).mockResolvedValue([
+    account, { ...account, account_id: 2, address: 'anna@example.org' },
+  ]);
+  vi.mocked(api.createMcpClient).mockResolvedValue({
+    client: { id: 1, name: 'Claude Code', created_at: 1, last_used_at: null, revoked_at: null }, token: 'mb_secret',
+  });
+  await toIndexStep();
+  btn('Weiter').click();
+  await settle();
+  const selects = [...root.querySelectorAll<HTMLSelectElement>('.wizard-agent select')];
+  expect(selects.map((s) => [s.getAttribute('aria-label'), s.value])).toEqual([
+    ['anna@example.com', '1'], ['anna@example.org', '0'],
+  ]);
+  selects[0]!.value = '2';
+  btn('Schlüssel erstellen').click();
+  await settle();
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', [{ accountId: 1, level: 2 }]);
+});
+
+test('the wizard agent step still offers the new mailbox when the status call fails', async () => {
+  vi.mocked(api.createMcpClient).mockResolvedValue({
+    client: { id: 1, name: 'Claude Code', created_at: 1, last_used_at: null, revoked_at: null }, token: 'mb_secret',
+  });
+  await toIndexStep();
+  vi.mocked(api.getStatus).mockRejectedValue(new Error('boom'));
+  btn('Weiter').click();
+  await settle();
+  expect([...root.querySelectorAll<HTMLSelectElement>('.wizard-agent select')].map((s) => s.value)).toEqual(['1']);
+});
+
+const change = (select: HTMLSelectElement, value: string) => {
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+test('a level chosen before the status arrives stays when the rows are rebuilt', async () => {
+  vi.mocked(api.createMcpClient).mockResolvedValue({
+    client: { id: 1, name: 'Claude Code', created_at: 1, last_used_at: null, revoked_at: null }, token: 'mb_secret',
+  });
+  await toIndexStep();
+  let answer: (list: AccountStatus[]) => void = () => {};
+  vi.mocked(api.getStatus).mockReturnValue(new Promise((r) => (answer = r)));
+  btn('Weiter').click();
+  const first = root.querySelector<HTMLSelectElement>('.wizard-agent select')!;
+  expect(first.value).toBe('1');
+  change(first, '0');
+  answer([account, { ...account, account_id: 2, address: 'anna@example.org' }]);
+  await settle();
+  const selects = [...root.querySelectorAll<HTMLSelectElement>('.wizard-agent select')];
+  expect(selects.map((s) => [s.getAttribute('aria-label'), s.value])).toEqual([
+    ['anna@example.com', '0'], ['anna@example.org', '0'],
+  ]);
+  btn('Schlüssel erstellen').click();
+  await settle();
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', []);
+});
+
+test('full access in the wizard agent step needs a confirmation', async () => {
+  vi.mocked(api.getStatus).mockResolvedValue([
+    account, { ...account, account_id: 2, address: 'anna@example.org' },
+  ]);
+  vi.mocked(api.createMcpClient).mockResolvedValue({
+    client: { id: 1, name: 'Claude Code', created_at: 1, last_used_at: null, revoked_at: null }, token: 'mb_secret',
+  });
+  await toIndexStep();
+  btn('Weiter').click();
+  await settle();
+  const box = () => root.querySelector<HTMLElement>('.wizard-agent .confirm[role="group"]');
+  const [mine, other] = [...root.querySelectorAll<HTMLSelectElement>('.wizard-agent select')];
+  change(other!, '3');
+  expect(other!.value).toBe('0');
+  btn('Abbrechen', box()!).click();
+  expect(box()).toBeNull();
+  expect(other!.value).toBe('0');
+  change(mine!, '3');
+  expect(mine!.value).toBe('1');
+  btn('Erhöhen', box()!).click();
+  expect(box()).toBeNull();
+  expect(mine!.value).toBe('3');
+  btn('Schlüssel erstellen').click();
+  await settle();
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', [{ accountId: 1, level: 3 }]);
 });

@@ -7,10 +7,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use mailbrain_core::access::Grants;
 use mailbrain_core::actions::service::ActionOutcome;
-use mailbrain_core::db::{accounts, folders};
+use mailbrain_core::db::accounts;
 use mailbrain_core::i18n::message::UiMessage;
 use mailbrain_core::i18n::Lang;
+use mailbrain_core::query::read::folder_account;
 use mailbrain_core::style::Register;
 use mailbrain_core::Db;
 use rmcp::handler::server::common::schema_for_type;
@@ -22,13 +24,13 @@ use serde_json::Value;
 use crate::format::{self, Entity, ToolError};
 use crate::McpDeps;
 
-/// A `run` entry for a tool function that takes the parsed parameters.
+/// A `run` entry for a tool function that takes the parsed parameters and the caller.
 macro_rules! with_params {
     ($f:path) => {
-        |deps, args, _client_name| {
+        |deps, args, caller| {
             Box::pin(async move {
                 match $crate::tools::parse(args) {
-                    Ok(p) => $f(deps, p).await,
+                    Ok(p) => $f(deps, p, caller).await,
                     Err(e) => Err(e),
                 }
             })
@@ -39,21 +41,7 @@ macro_rules! with_params {
 /// A `run` entry for a tool function without parameters; the arguments are ignored.
 macro_rules! without_params {
     ($f:path) => {
-        |deps, _args, _client_name| Box::pin($f(deps))
-    };
-}
-
-/// A `run` entry for a tool function that takes the parsed parameters and the client name.
-macro_rules! with_client_name {
-    ($f:path) => {
-        |deps, args, client_name| {
-            Box::pin(async move {
-                match $crate::tools::parse(args) {
-                    Ok(p) => $f(deps, p, client_name).await,
-                    Err(e) => Err(e),
-                }
-            })
-        }
+        |deps, _args, caller| Box::pin($f(deps, caller))
     };
 }
 
@@ -99,11 +87,18 @@ impl Done {
 
 pub(crate) type Outcome = Result<Done, ToolError>;
 
-/// Parses the arguments and runs a tool; the `&str` is the client name.
+/// Who is calling: the agent's name (for the log and the processed mark) and its grants,
+/// resolved once per call. Every tool works inside these grants.
+pub(crate) struct Caller {
+    pub name: String,
+    pub grants: Grants,
+}
+
+/// Parses the arguments and runs a tool for the caller.
 pub(crate) type Run = for<'a> fn(
     &'a McpDeps,
     &'a Value,
-    &'a str,
+    &'a Caller,
 ) -> Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
 
 /// What a tool may do; it decides the annotations and the log kind.
@@ -119,7 +114,7 @@ pub(crate) struct ToolSpec {
     pub description: &'static str,
     pub access: Access,
     pub schema: fn() -> Arc<JsonObject>,
-    /// Parses the arguments and runs the tool; the `&str` is the client name.
+    /// Parses the arguments and runs the tool for the caller.
     pub run: Run,
 }
 
@@ -159,15 +154,15 @@ pub fn is_write_tool(name: &str) -> bool {
     tools().any(|t| t.name == name && t.access != Access::Read)
 }
 
-/// Runs the named tool; `None` for an unknown name.
+/// Runs the named tool for the caller; `None` for an unknown name.
 pub(crate) async fn dispatch(
     deps: &McpDeps,
     name: &str,
     args: &Value,
-    client_name: &str,
+    caller: &Caller,
 ) -> Option<Outcome> {
     let tool = tools().find(|t| t.name == name)?;
-    Some((tool.run)(deps, args, client_name).await)
+    Some((tool.run)(deps, args, caller).await)
 }
 
 /// Blocking database work off the async executor.
@@ -181,14 +176,20 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| ToolError::Internal)?
 }
 
-/// Fails with `NotFound` for an account or folder id that does not exist.
-fn ensure_exists(
+/// Fails with `NotFound` for an account the grants do not see or that does not exist, and
+/// for a folder that does not exist or whose account the grants do not see: an ungranted
+/// mailbox answers exactly like a missing one.
+fn ensure_visible(
     db: &Db,
+    grants: &Grants,
     account_id: Option<i64>,
     folder_id: Option<i64>,
 ) -> Result<(), ToolError> {
     db.read(|c| {
         if let Some(a) = account_id {
+            if !grants.sees(a) {
+                return Ok(Err(ToolError::NotFound(Entity::Account, a)));
+            }
             match accounts::get(c, a) {
                 Err(mailbrain_core::Error::NotFound) => {
                     return Ok(Err(ToolError::NotFound(Entity::Account, a)))
@@ -199,7 +200,7 @@ fn ensure_exists(
             }
         }
         if let Some(f) = folder_id {
-            if folders::get(c, f)?.is_none() {
+            if !folder_account(c, f)?.is_some_and(|a| grants.sees(a)) {
                 return Ok(Err(ToolError::NotFound(Entity::Folder, f)));
             }
         }

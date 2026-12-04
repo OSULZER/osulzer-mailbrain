@@ -1,4 +1,6 @@
-import { api, errorText, type McpClient } from './api';
+import { api, errorText, type AccountAccess, type AccountStatus, type McpClient } from './api';
+import { createLevelSelect } from './access-select';
+import { createGrantRows, type GrantRows } from './grant-rows';
 import { messageText, t } from './i18n';
 import { claudeCodeCommand, createBridgeBox, urlOverride } from './bridge';
 import { button, el, errorLine, formatDateTime, setError } from './dom';
@@ -34,6 +36,9 @@ export function mountAgents(panel: HTMLElement): () => void {
   let stdioPath: string | null = null;
   let clients: McpClient[] = [];
   let confirming: number | null = null;
+  /** The grants of each live agent by client id; filled by `loadClients`. */
+  let grants = new Map<number, AccountAccess[] | null>();
+  let grantRows: GrantRows | null = null;
 
   const address = el('p');
   const addressError = errorLine();
@@ -55,12 +60,43 @@ export function mountAgents(panel: HTMLElement): () => void {
   add.type = 'submit';
   const field = el('div', 'field');
   field.append(label, input);
-  form.append(field, add);
+  const access = el('fieldset', 'access-fieldset');
+  access.hidden = true;
+  form.append(field, access, add);
 
   const connect = el('section', 'card');
   connect.append(address, addressError, bridge.root);
   panel.classList.add('page-stack');
   panel.append(connect, clientsRoot, noClients, actionError, tokenRoot, form);
+
+  function grantList(c: McpClient, own: AccountAccess[]): HTMLElement {
+    const box = el('div', 'client-grants');
+    box.append(el('p', 'muted', t('agents.grants_title')));
+    const list = el('div', 'access-list');
+    for (const g of own) {
+      const row = el('label', 'access-row');
+      row.append(el('span', 'access-name', g.address));
+      // Level 3 is confirmed in the select before this runs; a failed save puts the old level back.
+      const select = createLevelSelect(g.level, async (level) => {
+        select.disabled = true;
+        try {
+          await api.setAccess(c.id, g.account_id, level);
+          g.level = level;
+          if (!disposed) setError(actionError, null);
+          return true;
+        } catch (e) {
+          if (!disposed) setError(actionError, errorText(e));
+          return false;
+        } finally {
+          select.disabled = false;
+        }
+      }, g.address);
+      row.append(select);
+      list.append(row);
+    }
+    box.append(list);
+    return box;
+  }
 
   function renderClient(c: McpClient): HTMLElement {
     const li = el('li', `client${c.revoked_at !== null ? ' revoked' : ''}`);
@@ -77,6 +113,9 @@ export function mountAgents(panel: HTMLElement): () => void {
     );
     li.append(head, details);
     if (c.revoked_at !== null) return li;
+    const own = grants.get(c.id);
+    if (own === null) li.append(el('p', 'error', t('agents.grants_failed')));
+    else if (own && own.length > 0) li.append(grantList(c, own));
 
     const actions = el('div', 'actions');
     if (confirming === c.id) {
@@ -109,8 +148,16 @@ export function mountAgents(panel: HTMLElement): () => void {
   async function loadClients(): Promise<void> {
     try {
       const list = await api.listMcpClients();
+      const loaded = new Map<number, AccountAccess[] | null>();
+      await Promise.all(
+        list.filter((c) => c.revoked_at === null).map(async (c) => {
+          // One failing agent only loses its own grants; the list still renders.
+          loaded.set(c.id, await api.getClientAccess(c.id).catch(() => null));
+        }),
+      );
       if (disposed) return;
       clients = list;
+      grants = loaded;
       renderClients();
     } catch (e) {
       if (!disposed) setError(actionError, errorText(e));
@@ -151,6 +198,20 @@ export function mountAgents(panel: HTMLElement): () => void {
     }
   }
 
+  async function loadMailboxes(): Promise<void> {
+    let accounts: AccountStatus[];
+    try {
+      accounts = await api.getStatus();
+    } catch (e) {
+      if (!disposed) setError(actionError, errorText(e));
+      return;
+    }
+    if (disposed) return;
+    grantRows = createGrantRows(accounts);
+    access.replaceChildren(el('legend', undefined, t('agents.access_title')), grantRows.root);
+    access.hidden = accounts.length === 0;
+  }
+
   function clearToken(): void {
     tokenRoot.replaceChildren();
   }
@@ -173,7 +234,7 @@ export function mountAgents(panel: HTMLElement): () => void {
     }
   }
 
-  function showToken(token: string): void {
+  function showToken(token: string, noMailbox: boolean): void {
     const box = el('section', 'token-panel');
     const status = el('p', 'muted');
     status.setAttribute('role', 'status');
@@ -184,6 +245,7 @@ export function mountAgents(panel: HTMLElement): () => void {
     row.append(tokenText, copyButton);
     box.append(
       el('p', 'note', t('agents.token_once')),
+      ...(noMailbox ? [el('p', 'note', t('agents.no_mailbox_note'))] : []),
       row,
       status,
       // The hint describes the bridge command, which is shown only with an installed bridge.
@@ -203,11 +265,13 @@ export function mountAgents(panel: HTMLElement): () => void {
     clearToken();
     add.disabled = true;
     try {
-      const created = await api.createMcpClient(name);
+      const chosen = grantRows?.grants() ?? [];
+      const created = await api.createMcpClient(name, chosen);
       if (disposed) return;
       setError(actionError, null);
       input.value = '';
-      showToken(created.token);
+      showToken(created.token, chosen.length === 0);
+      void loadMailboxes();
       await loadClients();
     } catch (e) {
       if (!disposed) setError(actionError, errorText(e));
@@ -218,6 +282,7 @@ export function mountAgents(panel: HTMLElement): () => void {
 
   void loadAddress();
   void loadClients();
+  void loadMailboxes();
 
   return () => {
     disposed = true;

@@ -354,6 +354,25 @@ pub fn counts_total(c: &Connection) -> Result<AttachmentCounts> {
     Ok(c.query_row(COUNTS_TOTAL_SQL, [], counts_of)?)
 }
 
+const COUNTS_IN_SQL: &str = "SELECT COALESCE(SUM(a.status IN ('done', 'failed')
+                             OR (a.status = 'pending' AND q.id IS NOT NULL)), 0),
+                COALESCE(SUM(a.status = 'done'), 0),
+                COALESCE(SUM(a.status = 'failed'), 0),
+                COALESCE(SUM(a.status = 'skipped_size'), 0)
+         FROM attachments a
+         LEFT JOIN index_queue q
+           ON q.object_type = 'attachment' AND q.object_id = a.id AND q.stage = 'extract'
+         WHERE a.inline = 0
+           AND EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+                       WHERE l.message_id = a.message_id
+                         AND f.account_id IN (SELECT value FROM json_each(?1)))";
+
+/// Counts over the attachments of mails located in any account of the JSON array `accounts`
+/// (a mail in two of them counts once).
+pub fn counts_in(c: &Connection, accounts: &str) -> Result<AttachmentCounts> {
+    Ok(c.query_row(COUNTS_IN_SQL, [accounts], counts_of)?)
+}
+
 /// Counts over the attachments of mails located in the account.
 pub fn counts_for_account(c: &Connection, account_id: i64) -> Result<AttachmentCounts> {
     Ok(c.query_row(COUNTS_ACCOUNT_SQL, [account_id], counts_of)?)

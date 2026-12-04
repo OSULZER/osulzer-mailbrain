@@ -17,8 +17,8 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
   model), text from PDF, Word, Excel, PowerPoint and text files, newest mail first
 - **MCP server for agents:** 22 tools to search, list, read mails, threads and attachments, create
   drafts and replies, send, forward with attachments, move, archive, trash, flag and mark as processed
-- **Permission levels per account** (read only, drafts, full) and a list of **allowed recipients**:
-  agents never send to anyone else
+- **Permission levels per agent and account** (no access, read only, drafts, full) and a list of
+  **allowed recipients**: agents never send to anyone else
 - **Activity log** with the agent's name for every call; moves, archiving, trash and flags can be
   undone for 7 days
 - **Writing style:** a formal and an informal style guide per account, built from your sent mail, so
@@ -69,7 +69,7 @@ The AppImage updates itself; with the `.deb`, Mailbrain points you to the downlo
    number of CPU cores used for semantic search can be set on the Overview page under **Sync and index details**.
 
 On first start a short wizard guides you through language, provider, sign-in with a connection test,
-indexing and connecting your first agent:
+indexing and connecting your first agent (the mailbox you just connected is preselected with level 1 Read only):
 
 <img src="docs/images/screenshot-wizard.png" width="800" alt="First-start wizard, step Sign in: Gmail address and app password entered, the connection test reports 1,840 emails in 12 folders and that sending works">
 
@@ -78,10 +78,10 @@ More accounts: **Settings → Manage accounts → Add account**.
 ## Connecting agents
 
 Under **Agents** in the sidebar, enter a name and click **Add agent**. Mailbrain shows the access
-key once, together with the ready-to-copy setup. Each agent gets its own key, which you can revoke
-there at any time.
+key once, together with the ready-to-copy setup. When adding, you choose which mailboxes the agent
+may see and at which level. Each agent gets its own key, which you can revoke there at any time.
 
-<img src="docs/images/screenshot-agents.png" width="800" alt="Agents page after adding an agent: the access key shown once, the Claude Code command with a Copy command button, and the JSON for other clients with a Copy JSON button">
+<img src="docs/images/screenshot-agents.png" width="800" alt="Agents page after adding an agent: the access key shown once, the Claude Code command with a Copy command button, and the JSON for other clients with a Copy JSON button, and the start of the add form with a level per mailbox">
 
 **Recommended: the stdio bridge** `mailbrain-mcp-stdio`, which is installed with the app. It survives
 restarts and starts Mailbrain when it is not running. Claude Code (the app shows the full path):
@@ -112,15 +112,21 @@ claude mcp add --transport http mailbrain http://127.0.0.1:47600/mcp --header "A
 A good first instruction for the agent: call `get_instructions`, then work through
 `list_emails` with `unprocessed_only` and close each mail with `mark_processed`. Before the first
 automatic run, use **Mark existing emails as processed** (**Settings**, account page **Processed
-flag**) so the agent does not work through your whole inbox.
+flag**) so the agent does not work through your whole inbox. The processed mark belongs to the
+mailbox: every agent that may see that mailbox sees it, an agent without access to it does not.
 
 ## Permission levels and allowed recipients
 
-Set per account under **Settings → Permissions & recipients**. New accounts start at level 1; raising
-it needs a confirmation. The level is checked on every call.
+Each agent has its own level for every account. For example, a "second brain" agent may only read a
+mailbox while a writing agent may create drafts in the same one. New agents start with no access, and
+a mailbox without a grant is invisible to that agent. Set the levels when you add an agent (the first-start wizard preselects
+1 Read only for the mailbox you just connected), later on the **Agents** page, or per account under **Settings → Permissions & recipients**. Levels 0 to 2 apply at
+once; choosing 3 Full asks for a confirmation first, in every one of these places. The level is checked on every call. When you update from an older version, each agent
+keeps the level its account had before, so existing setups keep working.
 
 | Level | Agents may |
 |---|---|
+| 0 No access | nothing; the account does not show up for the agent |
 | 1 Read only | search and read mails, threads and attachment text, read instructions and style samples, mark mails as processed |
 | 2 Create drafts | also create drafts and reply drafts, save attachments to a folder, save style guides |
 | 3 Full: send, move, flag, trash | also send, forward, move, archive, move to trash, set read and flagged |

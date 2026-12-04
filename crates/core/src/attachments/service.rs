@@ -5,7 +5,7 @@
 //! Server access goes through the action service's connection (one per call, EXAMINE,
 //! `BODY.PEEK`). Location order: every local location of the mail in its account (lowest
 //! location id first), then a Message-ID search in each synced folder of the account. The
-//! permission level is read from the database on every call. Activity rows are written by
+//! caller's grants (level per mailbox) are checked on every call. Activity rows are written by
 //! the caller (MCP layer).
 
 use std::fs::{self, OpenOptions};
@@ -16,13 +16,13 @@ use std::time::Duration;
 
 use super::cache::AttachmentCache;
 use super::run::{self, db_task, store_text, Extractor, Read, DEFAULT_MAX_HUNG, EXTRACT_TIMEOUT};
+use crate::access::Grants;
 use crate::actions::compose::{attachment_file_name, FileAttachment};
 use crate::actions::imap_actions::{ActionError, ImapActions, PART_MISSING, TOO_LARGE};
-use crate::actions::lookup::{self, Location};
+use crate::actions::lookup::{self, Denied, Location};
 use crate::actions::refusal::ActionRefusal;
 use crate::actions::service::{ActionService, AttachmentSource};
 use crate::attachments::extract::{extract_text, kind_of};
-use crate::db::accounts;
 pub use crate::db::attachments::AttachmentInfo;
 use crate::db::attachments::{self, estimated_size, Attachment, AttachmentStatus};
 use crate::db::folders::{self, Folder};
@@ -99,7 +99,7 @@ pub struct AttachmentText {
 pub enum AttachmentRefusal {
     #[error("attachment not found")]
     NotFound,
-    #[error("the account's permission level is {have}; this action needs level {needed}")]
+    #[error("the agent's level for this mailbox is {have}; this action needs level {needed}")]
     Permission { needed: u8, have: u8 },
     #[error(
         "the email is no longer on the mail server (moved or deleted); stored text is still \
@@ -243,11 +243,9 @@ impl AttachmentService {
         id: i64,
         offset: usize,
         max_chars: usize,
+        grants: &Grants,
     ) -> Result<AttachmentText, AttachmentRefusal> {
-        let (mut att, account) = self.load(id).await?;
-        if let Some(account) = account {
-            self.check_level(account, 1).await?;
-        }
+        let (mut att, account) = self.load(id, 1, grants).await?;
         let note = |att: &Attachment, note| AttachmentText {
             attachment: AttachmentInfo::of(att),
             text: None,
@@ -275,7 +273,7 @@ impl AttachmentService {
             return Ok(note(&att, NOTE_PAUSED));
         }
         let account = account.ok_or(AttachmentRefusal::Gone)?;
-        let bytes = self.original(&att, account, 1).await?;
+        let bytes = self.original(&att, account, 1, grants).await?;
         let read = run::read_text(
             &self.db,
             self.extractor,
@@ -335,15 +333,14 @@ impl AttachmentService {
     /// Level 2, no undo. Copies the original (from the cache, else from the server, then
     /// cached) into the target folder under a sanitized, unused name and returns the
     /// absolute path. Never overwrites a file.
-    pub async fn save(&self, id: i64) -> Result<Saved, AttachmentRefusal> {
-        let (att, account) = self.load(id).await?;
-        // Without a location there is no account whose level could allow this.
+    pub async fn save(&self, id: i64, grants: &Grants) -> Result<Saved, AttachmentRefusal> {
+        let (att, account) = self.load(id, 2, grants).await?;
+        // Without a location there is no account to fetch from.
         let account = account.ok_or(AttachmentRefusal::Gone)?;
-        self.check_level(account, 2).await?;
         if estimated_size(att.size, att.encoding.as_deref()) > SAVE_MAX_BYTES {
             return Err(AttachmentRefusal::TooLarge);
         }
-        let bytes = self.original(&att, account, 2).await?;
+        let bytes = self.original(&att, account, 2, grants).await?;
         let dir = (self.save_dir)();
         let (name, renamed_as_text) = safe_save_name(att.filename.as_deref(), id);
         let needs_mark = !renamed_as_text && needs_mark_of_the_web(&name);
@@ -365,39 +362,41 @@ impl AttachmentService {
         })
     }
 
-    /// The attachment and the account of the location an action would use (inbox first,
-    /// else the lowest location id); `None` when the mail has no location left.
-    async fn load(&self, id: i64) -> Result<(Attachment, Option<i64>), AttachmentRefusal> {
+    /// The attachment and the account of the location an action would use (inbox first, else
+    /// the lowest location id) among the accounts where `grants` give at least `needed`.
+    /// `None` when the mail has no location left, which only the app (unrestricted) may see;
+    /// for an agent it is `NotFound`. An attachment of a mailbox the agent has no grant for is
+    /// `NotFound`, like an unknown id.
+    async fn load(
+        &self,
+        id: i64,
+        needed: u8,
+        grants: &Grants,
+    ) -> Result<(Attachment, Option<i64>), AttachmentRefusal> {
+        let grants = grants.clone();
         let found = db_task(&self.db, move |db| {
             db.read(|c| {
-                let Some((_, account)) = attachment_owner(c, id)? else {
+                let Some(att) = attachments::get(c, id)? else {
                     return Ok(None);
                 };
-                Ok(attachments::get(c, id)?.map(|att| (att, account)))
+                let locs = lookup::locations(c, att.message_id)?;
+                let account = if locs.is_empty() && grants == Grants::Unrestricted {
+                    Ok(None)
+                } else {
+                    lookup::pick_granted(locs, None, None, needed, &grants)
+                        .map(|l| Some(l.account_id))
+                };
+                Ok(Some((att, account)))
             })
         })
         .await
         .map_err(internal)?;
-        found.ok_or(AttachmentRefusal::NotFound)
-    }
-
-    /// The account's level as stored now, refused below `needed`.
-    async fn check_level(&self, account_id: i64, needed: u8) -> Result<(), AttachmentRefusal> {
-        let account = db_task(&self.db, move |db| {
-            db.read(|c| accounts::get(c, account_id))
-        })
-        .await
-        .map_err(|e| match e {
-            crate::Error::NotFound => AttachmentRefusal::NotFound,
-            _ => AttachmentRefusal::Failed,
-        })?;
-        if account.permission_level < needed {
-            return Err(AttachmentRefusal::Permission {
-                needed,
-                have: account.permission_level,
-            });
+        let (att, account) = found.ok_or(AttachmentRefusal::NotFound)?;
+        match account {
+            Ok(account) => Ok((att, account)),
+            Err(Denied::Missing) => Err(AttachmentRefusal::NotFound),
+            Err(Denied::Level { have }) => Err(AttachmentRefusal::Permission { needed, have }),
         }
-        Ok(())
     }
 
     /// The decoded original: from the cache, else fetched from the server and cached.
@@ -406,13 +405,14 @@ impl AttachmentService {
         att: &Attachment,
         account: i64,
         needed: u8,
+        grants: &Grants,
     ) -> Result<Vec<u8>, AttachmentRefusal> {
         if let Some(path) = self.cache.get(att.id) {
             if let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || fs::read(path)).await {
                 return Ok(bytes);
             }
         }
-        let raw = self.fetch(att, account, needed).await?;
+        let raw = self.fetch(att, account, needed, grants).await?;
         let bytes = run::decode(att.encoding.clone(), raw)
             .await
             .ok_or(AttachmentRefusal::Failed)?;
@@ -435,6 +435,7 @@ impl AttachmentService {
         att: &Attachment,
         account: i64,
         needed: u8,
+        grants: &Grants,
     ) -> Result<Vec<u8>, AttachmentRefusal> {
         let message_id = att.message_id;
         let search = db_task(&self.db, move |db| {
@@ -458,7 +459,7 @@ impl AttachmentService {
         .map_err(internal)?;
         let (_, mut conn) = self
             .actions
-            .open_for(account, needed)
+            .open_for(account, needed, grants)
             .await
             .map_err(from_action)?;
         let r = locate(
@@ -505,8 +506,9 @@ impl AttachmentSource for AttachmentService {
         }
         let mut files = Vec::with_capacity(rows.len());
         for att in &rows {
+            // The forward checked the caller's level for `account` (3) before asking.
             let data = self
-                .original(att, account, 1)
+                .original(att, account, 1, &Grants::Unrestricted)
                 .await
                 .map_err(forward_refusal)?;
             files.push(FileAttachment {
@@ -519,17 +521,26 @@ impl AttachmentSource for AttachmentService {
     }
 }
 
-/// The mail of the attachment and the account `save` and `get_text` would use (inbox first,
-/// else the lowest location id; `None` without a location). `None` for an unknown id.
+/// The mail of the attachment and the account an action needing `needed` would use for the
+/// caller: among the accounts where `grants` give at least `needed`, inbox first, else the
+/// lowest location id (`None` when there is no such location). `None` for an unknown id or an
+/// attachment the caller does not see.
 pub fn attachment_owner(
     c: &rusqlite::Connection,
     id: i64,
+    needed: u8,
+    grants: &Grants,
 ) -> crate::Result<Option<(i64, Option<i64>)>> {
     let Some(att) = attachments::get(c, id)? else {
         return Ok(None);
     };
-    let account =
-        lookup::pick(lookup::locations(c, att.message_id)?, None, None).map(|l| l.account_id);
+    let locs = lookup::locations(c, att.message_id)?;
+    if grants.account_ids().is_some() && !locs.iter().any(|l| grants.sees(l.account_id)) {
+        return Ok(None);
+    }
+    let account = lookup::pick_granted(locs, None, None, needed, grants)
+        .ok()
+        .map(|l| l.account_id);
     Ok(Some((att.message_id, account)))
 }
 

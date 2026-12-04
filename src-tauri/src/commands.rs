@@ -9,6 +9,7 @@ use mailbrain_core::actions::service::ActionService;
 use mailbrain_core::actions::smtp::test_smtp;
 use mailbrain_core::attachments::cache::AttachmentCache;
 use mailbrain_core::attachments::service::AttachmentService;
+use mailbrain_core::db::access;
 use mailbrain_core::db::accounts::{self, ImapSecurity, NewAccount, SmtpSecurity};
 use mailbrain_core::db::activity::{self, ActivityEntry, Kind};
 use mailbrain_core::db::attachments;
@@ -406,7 +407,7 @@ fn storage(paths: &DataPaths) -> Storage {
 
 /// Blocking: reads the database and walks the data folders.
 pub fn index_overview(src: &OverviewSource) -> Result<IndexOverview, Error> {
-    let index = src.db.read(read::index_status)?;
+    let index = src.db.read(|c| read::index_status(c, None))?;
     Ok(IndexOverview {
         index,
         model_state: src.embedder.state(),
@@ -450,7 +451,7 @@ fn sender(name: Option<String>, addr: Option<String>) -> Option<String> {
 
 fn message_view(db: &Db, message_id: i64) -> Result<MessageView, UiMessage> {
     let detail = db
-        .read(|c| read::get_email(c, message_id, false, 0, read::MAX_CHARS_CAP))
+        .read(|c| read::get_email(c, message_id, false, 0, read::MAX_CHARS_CAP, None))
         .map_err(|e| user_error(&e))?
         .ok_or_else(|| UiMessage::new(Code::MailGone))?;
     Ok(MessageView {
@@ -465,7 +466,86 @@ fn client_list(db: &Db) -> Result<Vec<Client>, UiMessage> {
     db.read(clients::list).map_err(|e| user_error(&e))
 }
 
-fn create_client(db: &Db, name: &str) -> Result<CreatedClient, UiMessage> {
+/// One grant requested while creating an agent.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessGrant {
+    pub account_id: i64,
+    pub level: i64,
+}
+
+/// An agent and its level on one mailbox (0 = no access).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AgentAccess {
+    pub client_id: i64,
+    pub name: String,
+    pub level: u8,
+}
+
+/// A mailbox and one agent's level on it (0 = no access).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AccountAccess {
+    pub account_id: i64,
+    pub address: String,
+    pub level: u8,
+}
+
+fn parse_level(level: i64) -> Result<u8, UiMessage> {
+    u8::try_from(level)
+        .ok()
+        .filter(|l| *l <= 3)
+        .ok_or_else(|| UiMessage::new(Code::Level))
+}
+
+/// Every live (non-revoked) agent with its level on the account, sorted by name.
+fn account_access(db: &Db, account_id: i64) -> Result<Vec<AgentAccess>, UiMessage> {
+    db.read(|c| {
+        accounts::get(c, account_id)?;
+        let granted: std::collections::BTreeMap<i64, u8> =
+            access::for_account(c, account_id)?.into_iter().collect();
+        let mut out: Vec<AgentAccess> = clients::list(c)?
+            .into_iter()
+            .filter(|cl| cl.revoked_at.is_none())
+            .map(|cl| AgentAccess {
+                level: granted.get(&cl.id).copied().unwrap_or(0),
+                client_id: cl.id,
+                name: cl.name,
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then(a.client_id.cmp(&b.client_id))
+        });
+        Ok(out)
+    })
+    .map_err(|e| user_error(&e))
+}
+
+/// Every mailbox with the agent's level on it (0 = no access).
+fn client_access(db: &Db, client_id: i64) -> Result<Vec<AccountAccess>, UiMessage> {
+    db.read(|c| {
+        let granted = access::for_client(c, client_id)?;
+        Ok(accounts::list(c)?
+            .into_iter()
+            .map(|a| AccountAccess {
+                level: granted.get(&a.id).copied().unwrap_or(0),
+                account_id: a.id,
+                address: a.address,
+            })
+            .collect())
+    })
+    .map_err(|e| user_error(&e))
+}
+
+fn set_access_body(db: &Db, client_id: i64, account_id: i64, level: i64) -> Result<(), UiMessage> {
+    let level = parse_level(level)?;
+    db.write(|tx| access::set(tx, client_id, account_id, level))
+        .map_err(|e| user_error(&e))
+}
+
+fn create_client(db: &Db, name: &str, grants: &[AccessGrant]) -> Result<CreatedClient, UiMessage> {
     let name = name.trim();
     if name.is_empty() {
         return Err(UiMessage::new(Code::NoName));
@@ -473,8 +553,18 @@ fn create_client(db: &Db, name: &str) -> Result<CreatedClient, UiMessage> {
     if name.chars().count() > CLIENT_NAME_MAX {
         return Err(UiMessage::new(Code::NameTooLong));
     }
+    let levels = grants
+        .iter()
+        .map(|g| Ok((g.account_id, parse_level(g.level)?)))
+        .collect::<Result<Vec<_>, UiMessage>>()?;
     let (client, token) = db
-        .write(|tx| clients::create(tx, name, unix_now()))
+        .write(|tx| {
+            let (client, token) = clients::create(tx, name, unix_now())?;
+            for (account_id, level) in &levels {
+                access::set(tx, client.id, *account_id, *level)?;
+            }
+            Ok((client, token))
+        })
         .map_err(|e| user_error(&e))?;
     Ok(CreatedClient { client, token })
 }
@@ -854,10 +944,41 @@ pub async fn list_mcp_clients(state: State<'_, AppState>) -> Result<Vec<Client>,
 #[tauri::command]
 pub async fn create_mcp_client(
     name: String,
+    access: Option<Vec<AccessGrant>>,
     state: State<'_, AppState>,
 ) -> Result<CreatedClient, UiMessage> {
     let db = state.db.clone();
-    blocking_msg(move || create_client(&db, &name)).await
+    let grants = access.unwrap_or_default();
+    blocking_msg(move || create_client(&db, &name, &grants)).await
+}
+
+#[tauri::command]
+pub async fn get_account_access(
+    account_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<AgentAccess>, UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || account_access(&db, account_id)).await
+}
+
+#[tauri::command]
+pub async fn get_client_access(
+    client_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<AccountAccess>, UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || client_access(&db, client_id)).await
+}
+
+#[tauri::command]
+pub async fn set_access(
+    client_id: i64,
+    account_id: i64,
+    level: i64,
+    state: State<'_, AppState>,
+) -> Result<(), UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || set_access_body(&db, client_id, account_id, level)).await
 }
 
 #[tauri::command]
@@ -1169,10 +1290,96 @@ mod tests {
         assert_eq!(e, UiMessage::new(Code::InvalidPort));
     }
 
+    fn live_account(db: &Db, address: &str) -> i64 {
+        let new = validate(&input(address, "imap.b.at", 993)).unwrap();
+        db.write(|tx| accounts::insert(tx, &new, 1)).unwrap()
+    }
+
+    #[test]
+    fn account_access_lists_every_live_agent_with_zero_default() {
+        let db = Db::open_in_memory().unwrap();
+        let acc = live_account(&db, "a@example.com");
+        let zed = create_client(&db, "Zed", &[]).unwrap().client;
+        let amy = create_client(&db, "amy", &[]).unwrap().client;
+        let gone = create_client(&db, "Gone", &[]).unwrap().client;
+        set_access_body(&db, zed.id, acc, 2).unwrap();
+        set_access_body(&db, gone.id, acc, 3).unwrap();
+        revoke_client(&db, gone.id).unwrap();
+        let got = account_access(&db, acc).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                AgentAccess {
+                    client_id: amy.id,
+                    name: "amy".into(),
+                    level: 0
+                },
+                AgentAccess {
+                    client_id: zed.id,
+                    name: "Zed".into(),
+                    level: 2
+                },
+            ]
+        );
+        let per_client = client_access(&db, zed.id).unwrap();
+        assert_eq!(
+            per_client,
+            vec![AccountAccess {
+                account_id: acc,
+                address: "a@example.com".into(),
+                level: 2
+            }]
+        );
+    }
+
+    #[test]
+    fn create_client_with_access_is_one_transaction() {
+        let db = Db::open_in_memory().unwrap();
+        let a = live_account(&db, "a@example.com");
+        let b = live_account(&db, "b@example.com");
+        let g = |account_id, level| AccessGrant { account_id, level };
+        let ok = create_client(&db, "Agent", &[g(a, 1), g(b, 3)]).unwrap();
+        let levels: Vec<u8> = client_access(&db, ok.client.id)
+            .unwrap()
+            .iter()
+            .map(|x| x.level)
+            .collect();
+        assert_eq!(levels, vec![1, 3]);
+
+        for bad in [
+            vec![g(a, 1), g(b, 4)],
+            vec![g(a, 1), g(b, -1)],
+            vec![g(a, 1), g(999, 1)],
+        ] {
+            assert!(create_client(&db, "Other", &bad).is_err());
+            assert_eq!(
+                client_list(&db).unwrap().len(),
+                1,
+                "nothing created for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn set_access_zero_removes() {
+        let db = Db::open_in_memory().unwrap();
+        let acc = live_account(&db, "a@example.com");
+        let cl = create_client(&db, "Agent", &[]).unwrap().client;
+        set_access_body(&db, cl.id, acc, 3).unwrap();
+        assert_eq!(client_access(&db, cl.id).unwrap()[0].level, 3);
+        set_access_body(&db, cl.id, acc, 0).unwrap();
+        assert_eq!(client_access(&db, cl.id).unwrap()[0].level, 0);
+        assert_eq!(
+            set_access_body(&db, cl.id, acc, 4).unwrap_err(),
+            UiMessage::new(Code::Level)
+        );
+        assert!(set_access_body(&db, cl.id, 999, 1).is_err());
+    }
+
     #[test]
     fn create_client_returns_token_and_list_never_does() {
         let db = Db::open_in_memory().unwrap();
-        let created = create_client(&db, "  Claude Code  ").unwrap();
+        let created = create_client(&db, "  Claude Code  ", &[]).unwrap();
         assert_eq!(created.client.name, "Claude Code");
         assert!(created.token.starts_with("mb_"), "token shape");
         assert!(created.token.len() > 20);
@@ -1192,7 +1399,7 @@ mod tests {
             UiMessage::new(Code::ClientNotFound)
         );
 
-        let created = create_client(&db, "agent").unwrap();
+        let created = create_client(&db, "agent", &[]).unwrap();
         revoke_client(&db, created.client.id).unwrap();
         assert!(client_list(&db).unwrap()[0].revoked_at.is_some());
     }
@@ -1201,10 +1408,10 @@ mod tests {
     fn empty_client_name_is_a_coded_error() {
         let db = Db::open_in_memory().unwrap();
         for name in ["", "   "] {
-            let e = create_client(&db, name).err().unwrap();
+            let e = create_client(&db, name, &[]).err().unwrap();
             assert_eq!(e, UiMessage::new(Code::NoName), "{name:?}");
         }
-        let e = create_client(&db, &"x".repeat(61)).err().unwrap();
+        let e = create_client(&db, &"x".repeat(61), &[]).err().unwrap();
         assert_eq!(e, UiMessage::new(Code::NameTooLong));
         assert!(client_list(&db).unwrap().is_empty());
     }

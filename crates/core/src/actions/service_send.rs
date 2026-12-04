@@ -36,7 +36,11 @@ impl ActionService {
     /// is sent (its stored version) only while it still exists in the drafts folder. A
     /// forward draft gets the original's attachments again; if the original or one of them
     /// is gone, nothing is sent and the draft stays.
-    pub async fn send(&self, req: SendRequest) -> Result<ActionOutcome<SendResult>, ActionRefusal> {
+    pub async fn send(
+        &self,
+        req: SendRequest,
+        grants: &Grants,
+    ) -> Result<ActionOutcome<SendResult>, ActionRefusal> {
         let account_id = match &req {
             SendRequest::New(m) => m.account_id,
             SendRequest::DraftId(id) => {
@@ -45,7 +49,7 @@ impl ActionService {
             }
         };
         let _guard = self.lock(account_id).await;
-        let account = self.account(account_id, 3).await?;
+        let account = self.account(account_id, 3, grants).await?;
         let acc = account.clone();
         let now = unix_now();
         let mut forwarded_files = 0;

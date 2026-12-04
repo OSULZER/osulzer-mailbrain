@@ -20,11 +20,12 @@ impl ActionService {
     pub async fn forward(
         &self,
         req: ForwardRequest,
+        grants: &Grants,
     ) -> Result<ActionOutcome<ForwardResult>, ActionRefusal> {
         let message_id = req.message_id;
-        let account_id = self.account_of(message_id, None, None).await?;
+        let account_id = self.account_of(message_id, None, None, 3, grants).await?;
         let _guard = self.lock(account_id).await;
-        let account = self.account(account_id, 3).await?;
+        let account = self.account(account_id, 3, grants).await?;
         // Without the original's text nothing is fetched, sent or saved.
         self.text_ready(message_id).await?;
         let language = req.language;

@@ -63,6 +63,7 @@ beforeEach(() => {
   vi.mocked(api.getIndexStatus).mockResolvedValue(overview);
   vi.mocked(api.listActivity).mockResolvedValue([]);
   vi.mocked(api.listMcpClients).mockResolvedValue([]);
+  vi.mocked(api.getStatus).mockResolvedValue([]);
   vi.mocked(api.onActivity).mockResolvedValue(() => {});
   vi.mocked(api.getActivityUnseen).mockResolvedValue(0);
   vi.mocked(api.onIndex).mockImplementation(async (cb) => {
@@ -157,7 +158,7 @@ const second: AccountStatus = { ...account, account_id: 2, address: 'z@y.at' };
 
 function prepareSettings() {
   vi.mocked(api.getAccountSettings).mockResolvedValue({
-    permission_level: 1, display_name: null, smtp: null, signatures: [], allowed_recipients: [],
+    display_name: null, smtp: null, signatures: [], allowed_recipients: [],
     folder_roles: [], folders: [], instructions: null, processed_keyword: false, mail_language: null,
   });
   vi.mocked(api.getAttachmentSettings).mockResolvedValue({

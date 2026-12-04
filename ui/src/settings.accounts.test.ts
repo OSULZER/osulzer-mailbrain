@@ -8,7 +8,7 @@ vi.mock('./api', async (importOriginal) => {
     ...real,
     api: {
       ...real.api,
-      getStatus: m(), getAccountSettings: m(), setPermissionLevel: m(), setDisplayName: m(),
+      getStatus: m(), getAccountSettings: m(), getAccountAccess: m(), setDisplayName: m(),
       addAllowedRecipient: m(), getAttachmentSettings: m(), getInstructionsSettings: m(),
       removeAccount: m(), addAccount: m(), getLlmSettings: m(),
     },
@@ -31,7 +31,6 @@ const A = acc(7, 'anna@b.at');
 const B = acc(8, 'bea@c.at', { sync_state: 'auth_failed' });
 
 const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
-  permission_level: 1,
   display_name: null,
   smtp: { host: 'smtp.b.at', port: 465, security: 'tls' },
   signatures: [],
@@ -50,7 +49,7 @@ const sig = (id: number, name: string) => ({
 
 const SETTINGS: Record<number, AccountSettings> = {
   7: base({ display_name: 'Anna' }),
-  8: base({ permission_level: 3, display_name: 'Bea', signatures: [sig(1, 'Bea-Signatur')] }),
+  8: base({ display_name: 'Bea', signatures: [sig(1, 'Bea-Signatur')] }),
   9: base({ display_name: 'Neu' }),
 };
 
@@ -60,6 +59,7 @@ beforeEach(() => {
   document.body.replaceChildren();
   vi.mocked(api.getStatus).mockResolvedValue([A, B]);
   vi.mocked(api.getAccountSettings).mockImplementation(async (id) => SETTINGS[id]!);
+  vi.mocked(api.getAccountAccess).mockImplementation(async (id) => [{ client_id: 1, name: 'Claude Desktop', level: id === 8 ? 3 : 1 }]);
   vi.mocked(api.getAttachmentSettings).mockResolvedValue({
     max_mb: 25, save_dir: null, default_save_dir: 'C:\\x', cache_bytes: 0, cache_limit_bytes: 1,
   });
@@ -90,8 +90,8 @@ const heading = (root: HTMLElement) => root.querySelector('#set-page-title')?.te
 const nav = (root: HTMLElement) => root.querySelector<HTMLElement>('nav[aria-label="Einstellungen"]')!;
 const navSelect = (root: HTMLElement) => root.querySelector<HTMLSelectElement>('#set-nav-select')!;
 const current = (root: HTMLElement) => nav(root).querySelector('[aria-current="page"]')?.id;
-const level = (root: HTMLElement) =>
-  root.querySelector<HTMLInputElement>('input[name="permission-level"]:checked')?.value;
+/** The level of the one agent shown in the rights section. */
+const level = (root: HTMLElement) => root.querySelector<HTMLSelectElement>('.access-row select')?.value;
 const manage = (root: HTMLElement) => root.querySelector<HTMLElement>('section[aria-labelledby="set-accounts-title"]')!;
 
 const accountSelect = (root: HTMLElement) => root.querySelector<HTMLSelectElement>('#set-account-select')!;
@@ -163,7 +163,7 @@ test('choosing an account page mounts only its sections', async () => {
   await go(root, 7, 'rights');
   expect(heading(root)).toBe('Rechte & Empfänger – anna@b.at');
   expect([...root.querySelectorAll('h2')].map((h) => h.textContent))
-    .toEqual(['Rechte & Empfänger – anna@b.at', 'Rechte-Stufe', 'Erlaubte Empfänger']);
+    .toEqual(['Rechte & Empfänger – anna@b.at', 'Rechte der Agents', 'Erlaubte Empfänger']);
   expect(current(root)).toBe('set-nav-7-rights');
   expect(api.getAccountSettings).toHaveBeenLastCalledWith(7);
   expect(root.querySelector('section[aria-labelledby="set-accounts-title"]')).toBeNull();
@@ -185,7 +185,7 @@ test('a save of the old account answering after the switch is neither shown nor 
   expect(api.setDisplayName).toHaveBeenCalledWith(7, 'Alt-Name');
 
   await go(root, 8, 'connection');
-  finish(base({ display_name: 'Alt-Name', permission_level: 2 }));
+  finish(base({ display_name: 'Alt-Name' }));
   await settle();
 
   expect(heading(root)).toBe('Verbindung & Absender – bea@c.at');
@@ -196,19 +196,15 @@ test('a save of the old account answering after the switch is neither shown nor 
   expect(vi.mocked(api.setDisplayName).mock.calls).toEqual([[7, 'Alt-Name'], [8, 'Bea']]);
 });
 
-test('drafts and an open confirmation of the old account are gone after the switch', async () => {
+test('drafts of the old account are gone after the switch', async () => {
   const { root } = await open();
   await go(root, 7, 'rights');
   byLabel<HTMLInputElement>(root, 'Adresse oder Domain').value = 'halb@';
-  const r2 = root.querySelector<HTMLInputElement>('input[name="permission-level"][value="2"]')!;
-  r2.checked = true;
-  r2.dispatchEvent(new Event('change', { bubbles: true }));
-  expect(root.textContent).toContain('Wirklich erhöhen?');
+  expect(level(root)).toBe('1');
 
   await go(root, 8, 'rights');
   expect(byLabel<HTMLInputElement>(root, 'Adresse oder Domain').value).toBe('');
   expect(level(root)).toBe('3');
-  expect(root.textContent).not.toContain('Wirklich erhöhen?');
   expect(root.querySelector('.settings-content')!.textContent).not.toContain('anna@b.at');
 });
 

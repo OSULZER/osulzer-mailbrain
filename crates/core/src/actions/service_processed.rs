@@ -23,7 +23,8 @@ enum KeywordResult {
 
 impl ActionService {
     /// Level 1. Marks the mail as processed (`processed: true`, with an optional note) or
-    /// removes the mark. The local state is written first; then, when the mail's account
+    /// removes the mark, in the one mailbox the action resolves to (marks in the mail's other
+    /// mailboxes stay as they are). The local state is written first; then, when the mail's account
     /// opted in, the keyword is set (or removed) on every location of that account. A server
     /// problem never fails the call: it shows as `server_keyword: "failed"` (or `"partial"`
     /// when only some locations got it). A mail without any location left on the server is
@@ -35,14 +36,15 @@ impl ActionService {
         note: Option<String>,
         processed: bool,
         client_name: &str,
+        grants: &Grants,
     ) -> Result<ActionOutcome<Processed>, ActionRefusal> {
         let note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         if note.is_some() && !processed {
             return Err(ActionRefusal::NoteWithoutMark);
         }
-        let account_id = self.account_of(message_id, None, None).await?;
+        let account_id = self.account_of(message_id, None, None, 1, grants).await?;
         let _guard = self.lock(account_id).await;
-        let account = self.account(account_id, 1).await?;
+        let account = self.account(account_id, 1, grants).await?;
 
         let client = client_name.to_string();
         let now = unix_now();
@@ -50,9 +52,10 @@ impl ActionService {
         let had_mark = self
             .write(move |c| {
                 if processed {
-                    processed::mark(c, message_id, note.as_deref(), &client, now).map(|_| true)
+                    processed::mark(c, message_id, account_id, note.as_deref(), &client, now)
+                        .map(|_| true)
                 } else {
-                    processed::unmark(c, message_id)
+                    processed::unmark(c, message_id, account_id)
                 }
             })
             .await?;

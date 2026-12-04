@@ -1,6 +1,6 @@
 //! The action service: the single entry point for every change to a mailbox (drafts,
-//! sending, moves, flags, undo). Each call reads the account (and its permission level) from
-//! the database, holds the account's lock for its whole read-check-act sequence, opens one
+//! sending, moves, flags, undo). Each call reads the account from the database, checks the caller's level for it (the
+//! agent's grants; the app is unrestricted), holds the account's lock for its whole read-check-act sequence, opens one
 //! IMAP connection (logged out on every path), and changes the local database only after the
 //! server confirmed the change.
 
@@ -13,10 +13,11 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::compose::{Composed, FileAttachment};
 use super::imap_actions::{connect_actions, ActionError, ImapActions};
-use super::lookup::{self, Location};
+use super::lookup::{self, Denied, Location};
 use super::prepare::{prepare_new, prepare_reply, ReplyOptions};
 use super::refusal::core_refusal;
 use super::smtp::SmtpSender;
+use crate::access::Grants;
 use crate::db::accounts::{self, Account};
 use crate::db::drafts::{self, NewDraft};
 use crate::db::folders::{Folder, FolderRole};
@@ -275,6 +276,14 @@ fn flag_summary(seen: Option<bool>, flagged: Option<bool>) -> UiMessage {
     }
 }
 
+/// The refusal for a `Denied`: an account the caller does not see is `NotFound`.
+fn refusal_of(d: Denied, needed: u8) -> ActionRefusal {
+    match d {
+        Denied::Missing => ActionRefusal::NotFound,
+        Denied::Level { have } => ActionRefusal::Permission { needed, have },
+    }
+}
+
 pub struct ActionService {
     db: Db,
     secrets: Arc<dyn SecretStore>,
@@ -358,16 +367,16 @@ impl ActionService {
         m.lock_owned().await
     }
 
-    /// The account as stored now, refused below `needed`.
-    async fn account(&self, id: i64, needed: u8) -> Result<Account, ActionRefusal> {
-        let account = self.read(move |c| accounts::get(c, id)).await?;
-        if account.permission_level < needed {
-            return Err(ActionRefusal::Permission {
-                needed,
-                have: account.permission_level,
-            });
-        }
-        Ok(account)
+    /// The account as stored now, refused below `needed` for these grants. An account the
+    /// caller has no grant for is `NotFound`, like one that does not exist.
+    async fn account(
+        &self,
+        id: i64,
+        needed: u8,
+        grants: &Grants,
+    ) -> Result<Account, ActionRefusal> {
+        lookup::require(grants, id, needed).map_err(|d| refusal_of(d, needed))?;
+        self.read(move |c| accounts::get(c, id)).await
     }
 
     async fn password(&self, account_id: i64) -> Result<String, ActionRefusal> {
@@ -391,13 +400,14 @@ impl ActionService {
     }
 
     /// A logged-in connection for another service (attachments): the account as stored now,
-    /// refused below `needed`. No account lock is taken (read-only use); the caller logs out.
+    /// refused below `needed` for `grants`. No account lock is taken (read-only use); the caller logs out.
     pub(crate) async fn open_for(
         &self,
         account_id: i64,
         needed: u8,
+        grants: &Grants,
     ) -> Result<(Account, Box<dyn ImapActions>), ActionRefusal> {
-        let account = self.account(account_id, needed).await?;
+        let account = self.account(account_id, needed, grants).await?;
         let password = self.password(account_id).await?;
         let conn = self.connect(&account, &password).await?;
         Ok((account, conn))
@@ -428,19 +438,27 @@ impl ActionService {
         }
     }
 
-    /// The account of the location an action on `message_id` would use.
+    /// The account of the location an action on `message_id` would use: the first (see
+    /// `lookup::pick`) in an account where `grants` give at least `needed`. If there is none,
+    /// the highest visible level is refused as `Permission`; no visible account is `NotFound`.
     async fn account_of(
         &self,
         message_id: i64,
         folder_id: Option<i64>,
         account: Option<i64>,
+        needed: u8,
+        grants: &Grants,
     ) -> Result<i64, ActionRefusal> {
+        let grants = grants.clone();
         self.read(move |c| {
-            lookup::pick(lookup::locations(c, message_id)?, folder_id, account)
-                .map(|l| l.account_id)
-                .ok_or(Error::NotFound)
+            let locs = lookup::locations(c, message_id)?;
+            Ok(
+                lookup::pick_granted(locs, folder_id, account, needed, &grants)
+                    .map(|l| l.account_id),
+            )
         })
-        .await
+        .await?
+        .map_err(|d| refusal_of(d, needed))
     }
 
     /// Appends the composed mail to the Drafts folder and records the draft.
@@ -476,10 +494,14 @@ impl ActionService {
     // ------------------------------------------------------------ drafts
 
     /// Level 2.
-    pub async fn create_draft(&self, mail: NewMail) -> Result<ActionOutcome, ActionRefusal> {
+    pub async fn create_draft(
+        &self,
+        mail: NewMail,
+        grants: &Grants,
+    ) -> Result<ActionOutcome, ActionRefusal> {
         let account_id = mail.account_id;
         let _guard = self.lock(account_id).await;
-        let account = self.account(account_id, 2).await?;
+        let account = self.account(account_id, 2, grants).await?;
         let acc = account.clone();
         let now = unix_now();
         let (composed, draft) = self.read(move |c| prepare_new(c, &acc, &mail, now)).await?;
@@ -502,10 +524,11 @@ impl ActionService {
         reply_all: bool,
         signature: SignatureChoice,
         language: Option<Lang>,
+        grants: &Grants,
     ) -> Result<ActionOutcome, ActionRefusal> {
-        let account_id = self.account_of(message_id, None, None).await?;
+        let account_id = self.account_of(message_id, None, None, 2, grants).await?;
         let _guard = self.lock(account_id).await;
-        let account = self.account(account_id, 2).await?;
+        let account = self.account(account_id, 2, grants).await?;
         let acc = account.clone();
         let text = text.to_string();
         let now = unix_now();
@@ -537,9 +560,15 @@ impl ActionService {
         message_id: i64,
         folder_id: Option<i64>,
         target_folder_id: i64,
+        grants: &Grants,
     ) -> Result<ActionOutcome, ActionRefusal> {
-        self.move_mail(message_id, folder_id, Target::Folder(target_folder_id))
-            .await
+        self.move_mail(
+            message_id,
+            folder_id,
+            Target::Folder(target_folder_id),
+            grants,
+        )
+        .await
     }
 
     /// Level 3. Move to the `archive`-role folder.
@@ -547,8 +576,10 @@ impl ActionService {
         &self,
         message_id: i64,
         folder_id: Option<i64>,
+        grants: &Grants,
     ) -> Result<ActionOutcome, ActionRefusal> {
-        self.move_mail(message_id, folder_id, Target::Archive).await
+        self.move_mail(message_id, folder_id, Target::Archive, grants)
+            .await
     }
 
     /// Level 3. Move to the `trash`-role folder.
@@ -556,8 +587,10 @@ impl ActionService {
         &self,
         message_id: i64,
         folder_id: Option<i64>,
+        grants: &Grants,
     ) -> Result<ActionOutcome, ActionRefusal> {
-        self.move_mail(message_id, folder_id, Target::Trash).await
+        self.move_mail(message_id, folder_id, Target::Trash, grants)
+            .await
     }
 
     async fn move_mail(
@@ -565,6 +598,7 @@ impl ActionService {
         message_id: i64,
         folder_id: Option<i64>,
         target: Target,
+        grants: &Grants,
     ) -> Result<ActionOutcome, ActionRefusal> {
         let target_account = match target {
             Target::Folder(id) => Some(
@@ -576,10 +610,10 @@ impl ActionService {
             _ => None,
         };
         let account_id = self
-            .account_of(message_id, folder_id, target_account)
+            .account_of(message_id, folder_id, target_account, 3, grants)
             .await?;
         let _guard = self.lock(account_id).await;
-        let account = self.account(account_id, 3).await?;
+        let account = self.account(account_id, 3, grants).await?;
         let (loc, from, to, header) = self
             .read(move |c| {
                 let loc = lookup::pick(
@@ -685,6 +719,7 @@ impl ActionService {
         message_id: i64,
         seen: Option<bool>,
         flagged: Option<bool>,
+        grants: &Grants,
     ) -> Result<ActionOutcome, ActionRefusal> {
         let changes: Vec<(&'static str, bool)> = [(SEEN, seen), (FLAGGED, flagged)]
             .into_iter()
@@ -696,9 +731,9 @@ impl ActionService {
         let add: Vec<&str> = changes.iter().filter(|c| c.1).map(|c| c.0).collect();
         let remove: Vec<&str> = changes.iter().filter(|c| !c.1).map(|c| c.0).collect();
 
-        let account_id = self.account_of(message_id, None, None).await?;
+        let account_id = self.account_of(message_id, None, None, 3, grants).await?;
         let _guard = self.lock(account_id).await;
-        let account = self.account(account_id, 3).await?;
+        let account = self.account(account_id, 3, grants).await?;
         let locs: Vec<Location> = self
             .read(move |c| {
                 Ok(lookup::locations(c, message_id)?

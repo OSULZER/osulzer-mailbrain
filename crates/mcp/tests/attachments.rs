@@ -375,8 +375,8 @@ async fn refusals_are_one_sentence_and_each_call_writes_one_row() {
     let id = attach(&fx, fx.mail_a, "2", "a.txt", "text/plain", 5);
     assert_eq!(
         call_err(&client, "save_attachment", json!({"attachment_id": id})).await,
-        "This account allows level 1 actions only; save_attachment needs level 2. The user \
-         can raise the level in the Mailbrain app."
+        "Your access to this mailbox allows level 1 actions only; save_attachment needs level \
+         2. The user can raise the level in the Mailbrain app."
     );
     check(log_len(&fx));
     fx.writable(2);

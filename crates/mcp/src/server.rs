@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use mailbrain_core::access::Grants;
 use mailbrain_core::db::activity::{self, Kind, NewActivity};
 use mailbrain_core::db::clients::Client;
 use mailbrain_core::i18n::message::{Code, UiMessage};
@@ -15,7 +16,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::format::ToolError;
-use crate::tools;
+use crate::tools::{self, Caller};
 use crate::{McpDeps, INSTRUCTIONS};
 use mailbrain_core::util::unix_now;
 
@@ -60,6 +61,30 @@ impl Handler {
             tools: Arc::new(tools::definitions()),
             changes,
         }
+    }
+
+    /// The caller of one call with its grants, read fresh for every call so a changed level
+    /// counts from the next call on. A call without an authenticated client (the auth guard
+    /// lets none through) gets no mailbox at all.
+    async fn caller(&self, client: Option<&Client>) -> Result<Caller, ToolError> {
+        let Some(client) = client else {
+            return Ok(Caller {
+                name: UNKNOWN_CLIENT.into(),
+                grants: Grants::none(),
+            });
+        };
+        let id = client.id;
+        let grants = self
+            .deps
+            .db
+            .off_thread(move |db| db.read(|c| Grants::load(c, id)))
+            .await
+            .map_err(|_| ToolError::Internal)?
+            .map_err(|_| ToolError::Internal)?;
+        Ok(Caller {
+            name: client.name.clone(),
+            grants,
+        })
     }
 
     /// Appends the call's activity row and bumps the change counter. A failed write is
@@ -136,9 +161,9 @@ impl ServerHandler for Handler {
             .and_then(|parts| parts.extensions.get::<Client>())
             .cloned();
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let outcome = match &client {
-            Some(c) => tools::dispatch(&self.deps, &request.name, &args, &c.name).await,
-            None => Some(Err(ToolError::Internal)),
+        let outcome = match self.caller(client.as_ref()).await {
+            Ok(caller) => tools::dispatch(&self.deps, &request.name, &args, &caller).await,
+            Err(e) => Some(Err(e)),
         };
         let Some(outcome) = outcome else {
             let entry = Entry::failed(UiMessage::new(Code::ErrorUnknownTool));

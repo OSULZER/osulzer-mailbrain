@@ -65,6 +65,18 @@ pub struct ListRequest {
     /// `next_cursor` of the previous page: a keyset `k:<date>:<id>`, or for the plain list
     /// also a decimal offset (the form earlier versions handed out).
     pub cursor: Option<String>,
+    /// Only mails with a location in one of these accounts (`None`: all). Set by the caller
+    /// from the agent's grants, never by the request itself. Locations of other accounts do
+    /// not count for the unread state either, nor do their processed marks.
+    #[serde(skip)]
+    pub visible_accounts: Option<Vec<i64>>,
+}
+
+/// `visible` as the JSON array the queries take via `json_each`; `None` stays SQL NULL (all).
+pub(crate) fn visible_json(visible: Option<&[i64]>) -> Result<Option<String>> {
+    visible
+        .map(|v| serde_json::to_string(v).map_err(|e| Error::Internal(e.to_string())))
+        .transpose()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -268,9 +280,10 @@ pub fn list_folders(c: &Connection, account_id: i64) -> Result<Vec<FolderInfo>> 
 /// The mail list: one row per message with a selected location (the folder; else, with a
 /// sender filter, every synced folder; else the inbox folders), newest first, a missing date
 /// last, ties by id. `unread`: some selected location lacks `\Seen` (`l.seen = 0`).
+/// `processed` (and `unprocessed_only`): a mark in one of the visible accounts.
 /// Parameters: ?1 account, ?2 folder, ?3 since, ?4 unread_only, ?5 limit, ?6 offset,
 /// ?7 unprocessed_only, ?8/?9 keyset (date or `i64::MIN`, id; `i64::MAX` for the start),
-/// ?10 sender pattern, ?11 date_from, ?12 date_to.
+/// ?10 sender pattern, ?11 date_from, ?12 date_to, ?13 visible accounts (JSON array, NULL: all).
 /// The sort key is spelled as in the index `messages_list_order`, and the keyset bound is
 /// always present, so the list walks that index from the cursor and stops after one page.
 /// SQLite does not seek the index by the row value alone; the implied bound on the date
@@ -279,21 +292,25 @@ pub(crate) const LIST_EMAILS_SQL: &str = r"SELECT m.id, m.thread_id, m.subject, 
        EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
                WHERE l.message_id = m.id AND l.seen = 0
                  AND (?1 IS NULL OR f.account_id = ?1)
+                 AND (?13 IS NULL OR f.account_id IN (SELECT value FROM json_each(?13)))
                  AND CASE WHEN ?2 IS NOT NULL THEN l.folder_id = ?2
                           WHEN ?10 IS NOT NULL THEN 1
                           ELSE f.role = 'inbox' END),
        EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.inline = 0),
-       EXISTS (SELECT 1 FROM processed p WHERE p.message_id = m.id)
+       EXISTS (SELECT 1 FROM processed p WHERE p.message_id = m.id
+                 AND (?13 IS NULL OR p.account_id IN (SELECT value FROM json_each(?13))))
 FROM messages m
 WHERE EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
               WHERE l.message_id = m.id
                 AND (?1 IS NULL OR f.account_id = ?1)
+                AND (?13 IS NULL OR f.account_id IN (SELECT value FROM json_each(?13)))
                 AND CASE WHEN ?2 IS NOT NULL THEN l.folder_id = ?2
                          WHEN ?10 IS NOT NULL THEN 1
                          ELSE f.role = 'inbox' END
                 AND (NOT ?4 OR l.seen = 0))
   AND (?3 IS NULL OR m.created_at > ?3)
-  AND (NOT ?7 OR NOT EXISTS (SELECT 1 FROM processed p WHERE p.message_id = m.id))
+  AND (NOT ?7 OR NOT EXISTS (SELECT 1 FROM processed p WHERE p.message_id = m.id
+                 AND (?13 IS NULL OR p.account_id IN (SELECT value FROM json_each(?13)))))
   AND COALESCE(m.date, -9223372036854775808) <= ?8
   AND (COALESCE(m.date, -9223372036854775808), m.id) < (?8, ?9)
   AND (?10 IS NULL OR m.from_addr LIKE ?10 ESCAPE '\' OR m.from_name LIKE ?10 ESCAPE '\')
@@ -367,6 +384,7 @@ pub fn list_emails(c: &Connection, req: &ListRequest) -> Result<EmailPage> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("%{}%", super::search::escape_like(s)));
+    let visible = visible_json(req.visible_accounts.as_deref())?;
     let mut stmt = c.prepare_cached(LIST_EMAILS_SQL)?;
     let mut items: Vec<EmailSummary> = stmt
         .query_map(
@@ -383,7 +401,8 @@ pub fn list_emails(c: &Connection, req: &ListRequest) -> Result<EmailPage> {
                 keyset.1,
                 sender,
                 req.date_from,
-                req.date_to
+                req.date_to,
+                visible
             ],
             summary_row,
         )?
@@ -416,12 +435,17 @@ type Head = (
 /// `raw`: the decoded text as fetched; otherwise the cleaned text (computed on the fly,
 /// without storing it, while the mail is not indexed yet).
 /// `offset` and `max_chars` count chars; `max_chars` is capped at `MAX_CHARS_CAP`.
+///
+/// `visible`: only locations in these accounts are listed and give flags, and only their
+/// processed marks count (the newest one is shown); a mail with none of them is `None` like an
+/// unknown one. `None` shows every location and mark.
 pub fn get_email(
     c: &Connection,
     id: i64,
     raw: bool,
     offset: usize,
     max_chars: usize,
+    visible: Option<&[i64]>,
 ) -> Result<Option<EmailDetail>> {
     let head: Option<Head> = c
         .query_row(
@@ -485,6 +509,9 @@ pub fn get_email(
     })?;
     for row in rows {
         let (folder_id, account_id, path, r, location_flags) = row?;
+        if visible.is_some_and(|v| !v.contains(&account_id)) {
+            continue;
+        }
         let parsed: Vec<String> = serde_json::from_str(&location_flags)
             .map_err(|e| Error::Invalid(format!("flags: {e}")))?;
         flags.extend(parsed);
@@ -494,6 +521,9 @@ pub fn get_email(
             path,
             role: role(r)?,
         });
+    }
+    if visible.is_some() && folders.is_empty() {
+        return Ok(None);
     }
     let full = match (raw, clean, body) {
         (true, _, body) => body.unwrap_or_default(),
@@ -527,7 +557,7 @@ pub fn get_email(
             .iter()
             .map(AttachmentInfo::of)
             .collect(),
-        processed: processed::get(c, id)?.map(|p| ProcessedInfo {
+        processed: processed::get(c, id, visible)?.map(|p| ProcessedInfo {
             note: p.note,
             client_name: p.client_name,
             processed_at: p.processed_at,
@@ -535,9 +565,22 @@ pub fn get_email(
     }))
 }
 
+/// `messages.id` has a location in one of the accounts of the JSON array `?3` (NULL: all).
+const VISIBLE_MESSAGE_SQL: &str = "(?3 IS NULL OR EXISTS (
+    SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+    WHERE l.message_id = messages.id AND f.account_id IN (SELECT value FROM json_each(?3))))";
+
 /// The newest `THREAD_MAX_MESSAGES` messages, ordered oldest first, each with its cleaned
 /// text capped at `THREAD_TEXT_CHARS`.
-pub fn get_thread(c: &Connection, thread_id: i64) -> Result<Option<ThreadDetail>> {
+///
+/// `visible`: only messages with a location in one of these accounts count (threads span
+/// mailboxes); the count and the messages cover only those, and a thread with none of them
+/// is `None` like an unknown one. `None` shows every message.
+pub fn get_thread(
+    c: &Connection,
+    thread_id: i64,
+    visible: Option<&[i64]>,
+) -> Result<Option<ThreadDetail>> {
     let exists: Option<i64> = c
         .query_row("SELECT id FROM threads WHERE id = ?1", [thread_id], |r| {
             r.get(0)
@@ -546,19 +589,24 @@ pub fn get_thread(c: &Connection, thread_id: i64) -> Result<Option<ThreadDetail>
     if exists.is_none() {
         return Ok(None);
     }
-    let total_messages = c.query_row(
-        "SELECT COUNT(*) FROM messages WHERE thread_id = ?1",
-        [thread_id],
+    let visible = visible_json(visible)?;
+    let total_messages: u32 = c.query_row(
+        // ?2 is unused here (it is the page size below)
+        &format!("SELECT COUNT(*) FROM messages WHERE thread_id = ?1 AND {VISIBLE_MESSAGE_SQL}"),
+        params![thread_id, THREAD_MAX_MESSAGES, visible],
         |r| r.get(0),
     )?;
-    let mut stmt = c.prepare(
+    if visible.is_some() && total_messages == 0 {
+        return Ok(None);
+    }
+    let mut stmt = c.prepare(&format!(
         "SELECT id, subject, from_name, from_addr, date, clean_text FROM
-           (SELECT * FROM messages WHERE thread_id = ?1
+           (SELECT * FROM messages WHERE thread_id = ?1 AND {VISIBLE_MESSAGE_SQL}
             ORDER BY date DESC, id DESC LIMIT ?2)
-         ORDER BY date ASC, id ASC",
-    )?;
+         ORDER BY date ASC, id ASC"
+    ))?;
     let messages = stmt
-        .query_map(params![thread_id, THREAD_MAX_MESSAGES], |r| {
+        .query_map(params![thread_id, THREAD_MAX_MESSAGES, visible], |r| {
             let clean: Option<String> = r.get(5)?;
             let (text, truncated, _) =
                 slice_chars(clean.as_deref().unwrap_or(""), 0, THREAD_TEXT_CHARS);
@@ -580,6 +628,16 @@ pub fn get_thread(c: &Connection, thread_id: i64) -> Result<Option<ThreadDetail>
     }))
 }
 
+/// The folder's account; `None` for an unknown folder.
+pub fn folder_account(c: &Connection, folder_id: i64) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT account_id FROM folders WHERE id = ?1",
+        [folder_id],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
 // Exactly the expression of the index `messages_clean_state`, so each count is an index range
 // search instead of a pass over the table.
 /// Indexed and not yet indexed mails in one statement, so both counts come from one snapshot;
@@ -588,12 +646,32 @@ const MESSAGE_COUNTS_SQL: &str =
     "SELECT (SELECT COUNT(*) FROM messages WHERE (clean_text IS NOT NULL) = 1),
             (SELECT COUNT(*) FROM messages WHERE (clean_text IS NOT NULL) = 0)";
 
-pub fn index_status(c: &Connection) -> Result<IndexStatus> {
-    let (indexed, unindexed): (u32, u32) =
-        c.query_row(MESSAGE_COUNTS_SQL, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+/// The same counts over the mails with a location in one of the accounts of the JSON array
+/// `?1`.
+const VISIBLE_MESSAGE_COUNTS_SQL: &str = "SELECT COALESCE(SUM(m.clean_text IS NOT NULL), 0),
+            COALESCE(SUM(m.clean_text IS NULL), 0)
+     FROM messages m
+     WHERE EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+                   WHERE l.message_id = m.id
+                     AND f.account_id IN (SELECT value FROM json_each(?1)))";
+
+/// Index progress; `visible`: counted over the mails (and their attachments and queue entries)
+/// in these accounts only. `None` counts everything.
+pub fn index_status(c: &Connection, visible: Option<&[i64]>) -> Result<IndexStatus> {
+    let visible = visible_json(visible)?;
+    let (indexed, unindexed): (u32, u32) = match &visible {
+        None => c.query_row(MESSAGE_COUNTS_SQL, [], |r| Ok((r.get(0)?, r.get(1)?)))?,
+        Some(v) => c.query_row(VISIBLE_MESSAGE_COUNTS_SQL, [v], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?,
+    };
     let messages = indexed + unindexed;
-    let (pending_index, failed_index) = queue::count(c, STAGE_INDEX)?;
-    let (pending_embed, failed_embed) = queue::count(c, STAGE_EMBED)?;
+    let count = |stage| match &visible {
+        None => queue::count(c, stage),
+        Some(v) => queue::count_in(c, stage, v),
+    };
+    let (pending_index, failed_index) = count(STAGE_INDEX)?;
+    let (pending_embed, failed_embed) = count(STAGE_EMBED)?;
     Ok(IndexStatus {
         messages,
         indexed,
@@ -601,7 +679,10 @@ pub fn index_status(c: &Connection) -> Result<IndexStatus> {
         failed_index,
         pending_embed,
         failed_embed,
-        attachments: attachments::counts_total(c)?,
+        attachments: match &visible {
+            None => attachments::counts_total(c)?,
+            Some(v) => attachments::counts_in(c, v)?,
+        },
     })
 }
 
@@ -673,7 +754,7 @@ mod tests {
 
         fn email(&self, id: i64, raw: bool, offset: usize, max: usize) -> EmailDetail {
             self.db
-                .read(|c| get_email(c, id, raw, offset, max))
+                .read(|c| get_email(c, id, raw, offset, max, None))
                 .unwrap()
                 .unwrap()
         }
@@ -838,10 +919,55 @@ mod tests {
         assert_eq!(item_ids(&p), vec![literal, someone_else, inbox]);
     }
 
+    /// Marks the mail as processed in the fixture account.
     fn mark(fx: &Fx, id: i64, note: Option<&str>) {
         fx.db
-            .write(|c| processed::mark(c, id, note, "agent", 5))
+            .write(|c| processed::mark(c, id, fx.acc, note, "agent", 5))
             .unwrap();
+    }
+
+    #[test]
+    fn a_mark_counts_only_where_the_caller_sees_its_mailbox() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        // in both mailboxes, marked in b only
+        let both = fx.add("both", 10, fx.inbox, 1);
+        fx.db
+            .write(|c| {
+                messages::upsert_location(c, both, fx.inbox2, 7, &[], &[])?;
+                processed::mark(c, both, b, Some("nur in b"), "agent-b", 5)
+            })
+            .unwrap();
+        let list = |visible: Option<Vec<i64>>, unprocessed_only: bool| {
+            fx.list(ListRequest {
+                unprocessed_only,
+                visible_accounts: visible,
+                ..Default::default()
+            })
+        };
+        let only_a = list(Some(vec![fx.acc]), false);
+        assert_eq!(item_ids(&only_a), vec![both]);
+        assert!(!only_a.items[0].processed);
+        assert_eq!(item_ids(&list(Some(vec![fx.acc]), true)), vec![both]);
+        let with_b = list(Some(vec![fx.acc, b]), false);
+        assert!(with_b.items[0].processed);
+        assert!(list(Some(vec![fx.acc, b]), true).items.is_empty());
+        // the app sees every mark
+        assert!(list(None, false).items[0].processed);
+        assert!(list(None, true).items.is_empty());
+
+        let note = |visible: Option<&[i64]>| {
+            fx.db
+                .read(|c| get_email(c, both, false, 0, 100, visible))
+                .unwrap()
+                .unwrap()
+                .processed
+                .map(|p| (p.note, p.client_name))
+        };
+        assert_eq!(note(Some(&[fx.acc])), None);
+        let from_b = Some((Some("nur in b".to_string()), "agent-b".to_string()));
+        assert_eq!(note(Some(&[b])), from_b);
+        assert_eq!(note(None), from_b);
     }
 
     #[test]
@@ -1027,7 +1153,8 @@ mod tests {
                         i64::MAX,
                         None::<String>,
                         None::<i64>,
-                        None::<i64>
+                        None::<i64>,
+                        None::<String>
                     ],
                 ))
             })
@@ -1254,6 +1381,7 @@ mod tests {
                                             date_to,
                                             limit: Some(limit),
                                             cursor: None,
+                                            visible_accounts: None,
                                         };
                                         let want = legacy_list_all(&fx, &req);
                                         assert_eq!(list_all(&fx, &req), want, "{req:?}");
@@ -1574,7 +1702,8 @@ mod tests {
                             i64::MAX,
                             None::<String>,
                             None::<i64>,
-                            None::<i64>
+                            None::<i64>,
+                            None::<String>
                         ],
                     ))
                 })
@@ -1793,10 +1922,10 @@ mod tests {
         let fx = fx();
         assert!(fx
             .db
-            .read(|c| get_email(c, 999, false, 0, 100))
+            .read(|c| get_email(c, 999, false, 0, 100, None))
             .unwrap()
             .is_none());
-        assert!(fx.db.read(|c| get_thread(c, 999)).unwrap().is_none());
+        assert!(fx.db.read(|c| get_thread(c, 999, None)).unwrap().is_none());
         assert!(fx.db.read(|c| list_folders(c, 999)).unwrap().is_empty());
     }
 
@@ -1827,7 +1956,7 @@ mod tests {
             "UPDATE messages SET clean_text = NULL WHERE id = ?1",
             [ids[2]],
         );
-        let t = fx.db.read(|c| get_thread(c, 7)).unwrap().unwrap();
+        let t = fx.db.read(|c| get_thread(c, 7, None)).unwrap().unwrap();
         assert_eq!(t.thread_id, 7);
         assert_eq!(t.total_messages, 3);
         assert_eq!(
@@ -1854,7 +1983,7 @@ mod tests {
             let id = fx.add(&format!("t{i}"), 1000 + i, fx.archive, i as u32 + 1);
             fx.exec("UPDATE messages SET thread_id = 8 WHERE id = ?1", [id]);
         }
-        let t = fx.db.read(|c| get_thread(c, 8)).unwrap().unwrap();
+        let t = fx.db.read(|c| get_thread(c, 8, None)).unwrap().unwrap();
         assert_eq!((t.total_messages, t.messages.len()), (60, 50));
         // the 11th oldest comes first
         let dates: Vec<i64> = t.messages.iter().filter_map(|m| m.date).collect();
@@ -2015,7 +2144,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            fx.db.read(index_status).unwrap(),
+            fx.db.read(|c| index_status(c, None)).unwrap(),
             IndexStatus {
                 messages: 5,
                 indexed: 2,
@@ -2117,7 +2246,7 @@ mod tests {
         let d = fx.email(m, false, 0, 100);
         assert_eq!(d.attachments.len(), 1);
         assert!(d.attachments[0].inline);
-        let s = fx.db.read(index_status).unwrap();
+        let s = fx.db.read(|c| index_status(c, None)).unwrap();
         assert_eq!(s.attachments, AttachmentCounts::default());
     }
 
@@ -2126,7 +2255,7 @@ mod tests {
         let fx = fx();
         let m = fx.add("w", 200, fx.inbox, 1);
         add_attachments(&fx, m);
-        let s = fx.db.read(index_status).unwrap();
+        let s = fx.db.read(|c| index_status(c, None)).unwrap();
         assert_eq!(
             s.attachments,
             AttachmentCounts {
@@ -2134,5 +2263,229 @@ mod tests {
                 ..Default::default()
             }
         );
+    }
+
+    fn account_of(fx: &Fx, folder: i64) -> i64 {
+        fx.db
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT account_id FROM folders WHERE id = ?1",
+                    [folder],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn index_status_counts_only_visible_accounts() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        let a1 = fx.add("a1", 10, fx.inbox, 1);
+        fx.add("a2", 20, fx.inbox, 2);
+        let b1 = fx.add("b1", 30, fx.inbox2, 1);
+        fx.db
+            .write(|c| {
+                messages::set_clean(c, b1, "x", None)?;
+                queue::enqueue(c, "message", a1, STAGE_INDEX)?;
+                queue::enqueue(c, "message", b1, STAGE_EMBED)
+            })
+            .unwrap();
+        let status = |v: Option<&[i64]>| fx.db.read(|c| index_status(c, v)).unwrap();
+        let a = status(Some(&[fx.acc]));
+        assert_eq!(
+            (a.messages, a.indexed, a.pending_index, a.pending_embed),
+            (2, 0, 1, 0)
+        );
+        let other = status(Some(&[b]));
+        assert_eq!(
+            (
+                other.messages,
+                other.indexed,
+                other.pending_index,
+                other.pending_embed
+            ),
+            (1, 1, 0, 1)
+        );
+        let none = status(Some(&[]));
+        assert_eq!((none.messages, none.pending_index), (0, 0));
+        let all = status(None);
+        assert_eq!((all.messages, all.indexed), (3, 1));
+    }
+
+    #[test]
+    fn get_email_shows_only_visible_locations() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        let id = fx.add("m", 10, fx.inbox, 1);
+        fx.db
+            .write(|c| messages::upsert_location(c, id, fx.inbox2, 7, &["\\Flagged".into()], &[]))
+            .unwrap();
+        let get = |v: Option<&[i64]>| fx.db.read(|c| get_email(c, id, false, 0, 100, v)).unwrap();
+        let all = get(None).unwrap();
+        assert_eq!(all.folders.len(), 2);
+        assert_eq!(all.flags, vec!["\\Flagged".to_string()]);
+        let mine = get(Some(&[fx.acc])).unwrap();
+        let folders: Vec<i64> = mine.folders.iter().map(|f| f.folder_id).collect();
+        assert_eq!(folders, vec![fx.inbox]);
+        assert!(mine.flags.is_empty(), "{:?}", mine.flags);
+        assert_eq!(get(Some(&[b])).unwrap().folders.len(), 1);
+        assert!(get(Some(&[])).is_none());
+    }
+
+    #[test]
+    fn list_emails_skips_invisible_accounts() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        let a1 = fx.add("a1", 10, fx.inbox, 1);
+        let a2 = fx.add("a2", 30, fx.inbox, 2);
+        let b1 = fx.add("b1", 20, fx.inbox2, 1);
+        let b2 = fx.add("b2", 40, fx.inbox2, 2);
+        // in both accounts: read in a, unread in b
+        let both = fx.add("both", 50, fx.inbox, 3);
+        fx.exec(
+            "UPDATE message_locations SET flags = '[\"\\\\Seen\"]' WHERE message_id = ?1",
+            [both],
+        );
+        fx.db
+            .write(|c| messages::upsert_location(c, both, fx.inbox2, 3, &[], &[]))
+            .unwrap();
+        let list = |visible: Option<Vec<i64>>, account_id: Option<i64>| {
+            fx.list(ListRequest {
+                visible_accounts: visible,
+                account_id,
+                ..Default::default()
+            })
+        };
+        assert_eq!(item_ids(&list(None, None)), vec![both, b2, a2, b1, a1]);
+        let only_a = list(Some(vec![fx.acc]), None);
+        assert_eq!(item_ids(&only_a), vec![both, a2, a1]);
+        // the unread state of the invisible location does not show
+        assert!(!only_a.items[0].unread, "{only_a:?}");
+        assert!(list(Some(vec![b]), None).items[0].unread);
+        assert_eq!(item_ids(&list(Some(vec![b]), None)), vec![both, b2, b1]);
+        assert!(list(Some(vec![]), None).items.is_empty());
+        // an explicit account outside the set lists nothing
+        assert!(list(Some(vec![fx.acc]), Some(b)).items.is_empty());
+        assert_eq!(
+            item_ids(&list(Some(vec![fx.acc, b]), Some(b))),
+            vec![both, b2, b1]
+        );
+        // paging walks only the visible mails, each once
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let p = fx.list(ListRequest {
+                visible_accounts: Some(vec![fx.acc]),
+                limit: Some(1),
+                cursor,
+                ..Default::default()
+            });
+            seen.extend(item_ids(&p));
+            cursor = p.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, vec![both, a2, a1]);
+    }
+
+    /// Thread 7 with two messages in account a (Eva, Max) and one in account b (Bob).
+    fn spanning_thread(fx: &Fx) -> (i64, i64, i64) {
+        fx.exec(
+            "INSERT INTO threads (id, subject_norm) VALUES (7, 'termin')",
+            [],
+        );
+        let a1 = fx.add("t1", 10, fx.inbox, 1);
+        let a2 = fx.add("t2", 30, fx.archive, 1);
+        let b1 = fx.add("t3", 20, fx.inbox2, 1);
+        for (id, name, addr) in [
+            (a1, "Eva", "eva@example.com"),
+            (a2, "Max", "max@example.com"),
+            (b1, "Bob", "bob@example.org"),
+        ] {
+            fx.exec(
+                "UPDATE messages SET thread_id = 7, from_name = ?1, from_addr = ?2 WHERE id = ?3",
+                params![name, addr, id],
+            );
+        }
+        (a1, a2, b1)
+    }
+
+    #[test]
+    fn thread_spanning_two_accounts_shows_only_visible_messages() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        let (a1, a2, b1) = spanning_thread(&fx);
+        let thread = |visible: Option<Vec<i64>>| {
+            fx.db
+                .read(|c| get_thread(c, 7, visible.as_deref()))
+                .unwrap()
+                .unwrap()
+        };
+        let ids = |t: &ThreadDetail| t.messages.iter().map(|m| m.message_id).collect::<Vec<_>>();
+        let senders = |t: &ThreadDetail| {
+            t.messages
+                .iter()
+                .filter_map(|m| m.from_addr.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let all = thread(None);
+        assert_eq!((all.total_messages, ids(&all)), (3, vec![a1, b1, a2]));
+        let a = thread(Some(vec![fx.acc]));
+        assert_eq!((a.total_messages, ids(&a)), (2, vec![a1, a2]));
+        assert_eq!(
+            senders(&a),
+            BTreeSet::from(["eva@example.com".to_string(), "max@example.com".to_string()])
+        );
+        let only_b = thread(Some(vec![b]));
+        assert_eq!((only_b.total_messages, ids(&only_b)), (1, vec![b1]));
+        assert_eq!(
+            senders(&only_b),
+            BTreeSet::from(["bob@example.org".to_string()])
+        );
+        // a message in both accounts is visible under either
+        fx.db
+            .write(|c| messages::upsert_location(c, a2, fx.inbox2, 9, &[], &[]))
+            .unwrap();
+        let only_b = thread(Some(vec![b]));
+        assert_eq!((only_b.total_messages, ids(&only_b)), (2, vec![b1, a2]));
+    }
+
+    #[test]
+    fn thread_with_no_visible_message_is_none() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        fx.exec(
+            "INSERT INTO threads (id, subject_norm) VALUES (8, 'nur a')",
+            [],
+        );
+        let id = fx.add("only_a", 10, fx.inbox, 1);
+        fx.exec("UPDATE messages SET thread_id = 8 WHERE id = ?1", [id]);
+        let thread = |visible: Option<&[i64]>| fx.db.read(|c| get_thread(c, 8, visible)).unwrap();
+        assert!(thread(None).is_some());
+        assert!(thread(Some(&[fx.acc])).is_some());
+        assert!(thread(Some(&[b])).is_none());
+        assert!(thread(Some(&[])).is_none());
+        // an unknown thread stays none with any set
+        assert!(fx
+            .db
+            .read(|c| get_thread(c, 999, Some(&[fx.acc])))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn folder_account_lookup() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        fx.db
+            .read(|c| {
+                assert_eq!(folder_account(c, fx.archive)?, Some(fx.acc));
+                assert_eq!(folder_account(c, fx.inbox2)?, Some(b));
+                assert_eq!(folder_account(c, 999)?, None);
+                Ok(())
+            })
+            .unwrap();
     }
 }

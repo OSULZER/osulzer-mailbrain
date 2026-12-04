@@ -33,7 +33,8 @@ export const ACCOUNT_PAGES: AccountPage[] = [
 ];
 
 const SLICES: Record<Key, (s: AccountSettings) => unknown> = {
-  level: (s) => s.permission_level,
+  // The agent levels are not part of the settings; the section loads and saves them itself.
+  level: () => null,
   sender: (s) => s.display_name,
   smtp: (s) => s.smtp,
   folders: (s) => [s.folder_roles, s.folders],
@@ -50,7 +51,7 @@ export interface SettingsAccount {
 }
 
 /**
- * The settings of one account: permission level, sender name, SMTP, folders, signatures, allowed
+ * The settings of one account: agent levels, sender name, SMTP, folders, signatures, allowed
  * recipients, instructions and the processed keyword. Every command answers with the fresh
  * settings, which are rendered again. Signature text and HTML are only shown in the edit form.
  * The sections are built by one module per account page (`account-*.ts`), which owns its view state.

@@ -18,7 +18,7 @@ async fn save_style_guide_needs_level_2() {
     f.level(1);
     let r = f
         .svc
-        .save_style_guide(f.acc, Register::Formal, "Text".into())
+        .save_style_guide(f.acc, Register::Formal, "Text".into(), &f.g())
         .await;
     assert_eq!(r, Err(ActionRefusal::Permission { needed: 2, have: 1 }));
     assert!(f.guide(Register::Formal).is_none());
@@ -30,7 +30,12 @@ async fn save_style_guide_saves_agent_source() {
     f.level(2);
     let o = f
         .svc
-        .save_style_guide(f.acc, Register::Formal, "  Knapp und höflich.  ".into())
+        .save_style_guide(
+            f.acc,
+            Register::Formal,
+            "  Knapp und höflich.  ".into(),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(o.summary, UiMessage::new(Code::StyleSavedFormal));
@@ -48,7 +53,7 @@ async fn save_style_guide_saves_agent_source() {
 
     let o = f
         .svc
-        .save_style_guide(f.acc, Register::Personal, "Locker.".into())
+        .save_style_guide(f.acc, Register::Personal, "Locker.".into(), &f.g())
         .await
         .unwrap();
     assert_eq!(o.summary, UiMessage::new(Code::StyleSavedPersonal));
@@ -63,7 +68,7 @@ async fn save_style_guide_refuses_edited() {
         .unwrap();
     let r = f
         .svc
-        .save_style_guide(f.acc, Register::Formal, "Neu".into())
+        .save_style_guide(f.acc, Register::Formal, "Neu".into(), &f.g())
         .await;
     assert_eq!(r, Err(ActionRefusal::StyleGuideEditedByUser));
     assert_eq!(f.guide(Register::Formal).unwrap().text, "Von Hand");
@@ -75,12 +80,12 @@ async fn save_style_guide_refuses_empty_and_too_long() {
     f.level(2);
     let r = f
         .svc
-        .save_style_guide(f.acc, Register::Formal, " \n ".into())
+        .save_style_guide(f.acc, Register::Formal, " \n ".into(), &f.g())
         .await;
     assert_eq!(r, Err(ActionRefusal::StyleGuideEmpty));
     let r = f
         .svc
-        .save_style_guide(f.acc, Register::Formal, "x".repeat(10_001))
+        .save_style_guide(f.acc, Register::Formal, "x".repeat(10_001), &f.g())
         .await;
     assert_eq!(r, Err(ActionRefusal::StyleGuideTooLong));
     assert!(f.guide(Register::Formal).is_none());
@@ -95,7 +100,7 @@ async fn save_style_guide_tells_the_style_hook() {
     f.svc
         .set_style_hook(Arc::new(move |id| s.lock().unwrap().push(id)));
     f.svc
-        .save_style_guide(f.acc, Register::Formal, "Knapp.".into())
+        .save_style_guide(f.acc, Register::Formal, "Knapp.".into(), &f.g())
         .await
         .unwrap();
     assert_eq!(*seen.lock().unwrap(), vec![f.acc]);
@@ -119,7 +124,7 @@ async fn the_style_hook_runs_after_the_account_lock_is_released() {
         s.lock().unwrap().push(lock.try_lock().is_ok());
     }));
     f.svc
-        .save_style_guide(f.acc, Register::Formal, "Knapp.".into())
+        .save_style_guide(f.acc, Register::Formal, "Knapp.".into(), &f.g())
         .await
         .unwrap();
     assert_eq!(*free.lock().unwrap(), vec![true]);
@@ -135,7 +140,7 @@ async fn a_refused_save_style_guide_does_not_tell_the_style_hook() {
         .set_style_hook(Arc::new(move |id| s.lock().unwrap().push(id)));
     let _ = f
         .svc
-        .save_style_guide(f.acc, Register::Formal, "Knapp.".into())
+        .save_style_guide(f.acc, Register::Formal, "Knapp.".into(), &f.g())
         .await;
     assert!(seen.lock().unwrap().is_empty());
 }

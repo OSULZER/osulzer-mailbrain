@@ -15,7 +15,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::{
-    blocking, ensure_exists, parse_language, parse_register, Access, Done, Outcome, ToolSpec,
+    blocking, ensure_visible, parse_language, parse_register, Access, Caller, Done, Outcome,
+    ToolSpec,
 };
 use crate::format::{self, Entity, ToolError};
 use crate::McpDeps;
@@ -330,8 +331,8 @@ pub(super) const TOOLS: [ToolSpec; 11] = [
     ToolSpec {
         name: "mark_processed",
         description: "Mark an email as processed, with an optional note, so list_emails with \
-             unprocessed_only skips it. The status is global: it counts for all agents, no \
-             matter who set it. On first use, the existing mails must be marked in the \
+             unprocessed_only skips it. The status belongs to the mailbox: it counts for \
+             every agent that may see that mailbox, no matter who set it. On first use, the existing mails must be marked in the \
              Mailbrain app (\"Bisherige Mails als bearbeitet markieren\") or you pass since \
              to list_emails; otherwise the whole history counts as unprocessed. To clear it \
              call again with processed false. get_email shows \
@@ -346,7 +347,7 @@ pub(super) const TOOLS: [ToolSpec; 11] = [
             open_world: false,
         },
         schema: schema_for_type::<MarkProcessedParams>,
-        run: with_client_name!(mark_processed),
+        run: with_params!(mark_processed),
     },
     ToolSpec {
         name: "save_style_guide",
@@ -363,6 +364,9 @@ pub(super) const TOOLS: [ToolSpec; 11] = [
         run: with_params!(save_style_guide),
     },
 ];
+
+/// The level `save_attachment` needs (see the attachment service).
+const SAVE_LEVEL: u8 = 2;
 
 /// What a `NotFound` refusal means for the call at hand.
 enum Absent {
@@ -438,9 +442,13 @@ fn new_mail(account_id: i64, m: MailParts) -> NewMail {
     }
 }
 
-pub(super) async fn create_draft(deps: &McpDeps, p: CreateDraftParams) -> Outcome {
+pub(super) async fn create_draft(deps: &McpDeps, p: CreateDraftParams, caller: &Caller) -> Outcome {
     let account_id = p.account_id;
-    blocking(deps, move |db| ensure_exists(db, Some(account_id), None)).await?;
+    let grants = caller.grants.clone();
+    blocking(deps, move |db| {
+        ensure_visible(db, &grants, Some(account_id), None)
+    })
+    .await?;
     let mail = new_mail(
         account_id,
         MailParts {
@@ -454,13 +462,13 @@ pub(super) async fn create_draft(deps: &McpDeps, p: CreateDraftParams) -> Outcom
     );
     let o = deps
         .actions
-        .create_draft(mail)
+        .create_draft(mail, &caller.grants)
         .await
         .map_err(|r| refused("create_draft", r, Absent::Account(account_id)))?;
     Ok(Done::written(draft_message("Draft", &o.result), o))
 }
 
-pub(super) async fn reply_draft(deps: &McpDeps, p: ReplyDraftParams) -> Outcome {
+pub(super) async fn reply_draft(deps: &McpDeps, p: ReplyDraftParams, caller: &Caller) -> Outcome {
     let language = parse_language(p.language.as_deref())?;
     let id = p.message_id;
     let o = deps
@@ -471,13 +479,14 @@ pub(super) async fn reply_draft(deps: &McpDeps, p: ReplyDraftParams) -> Outcome 
             p.reply_all.unwrap_or(false),
             p.signature.unwrap_or(SignatureChoice::Default),
             language,
+            &caller.grants,
         )
         .await
         .map_err(|r| refused("reply_draft", r, Absent::Email(id)))?;
     Ok(Done::written(draft_message("Reply draft", &o.result), o))
 }
 
-pub(super) async fn send_email(deps: &McpDeps, p: SendEmailParams) -> Outcome {
+pub(super) async fn send_email(deps: &McpDeps, p: SendEmailParams, caller: &Caller) -> Outcome {
     let (req, absent) = match p.draft_id {
         Some(id) => {
             let extra = p.account_id.is_some()
@@ -503,7 +512,11 @@ pub(super) async fn send_email(deps: &McpDeps, p: SendEmailParams) -> Outcome {
                 bcc: p.bcc,
                 signature: p.signature,
             };
-            blocking(deps, move |db| ensure_exists(db, Some(account_id), None)).await?;
+            let grants = caller.grants.clone();
+            blocking(deps, move |db| {
+                ensure_visible(db, &grants, Some(account_id), None)
+            })
+            .await?;
             (
                 SendRequest::New(new_mail(account_id, parts)),
                 Absent::Account(account_id),
@@ -513,7 +526,7 @@ pub(super) async fn send_email(deps: &McpDeps, p: SendEmailParams) -> Outcome {
     let from_draft = matches!(req, SendRequest::DraftId(_));
     let o = deps
         .actions
-        .send(req)
+        .send(req, &caller.grants)
         .await
         .map_err(|r| refused("send_email", r, absent))?;
     let message = match &o.result {
@@ -585,11 +598,12 @@ fn not_sent_message(prefix: &str, r: &NotSent, draft_kept: bool) -> String {
     message
 }
 
-pub(super) async fn move_email(deps: &McpDeps, p: MoveEmailParams) -> Outcome {
+pub(super) async fn move_email(deps: &McpDeps, p: MoveEmailParams, caller: &Caller) -> Outcome {
     let (id, from, target) = (p.message_id, p.folder_id, p.target_folder_id);
+    let grants = caller.grants.clone();
     blocking(deps, move |db| {
-        ensure_exists(db, None, Some(target))?;
-        ensure_exists(db, None, from)?;
+        ensure_visible(db, &grants, None, Some(target))?;
+        ensure_visible(db, &grants, None, from)?;
         // a source folder of another account than the target: the mail cannot move there
         if let Some(f) = from {
             let account = |id| db.read(|c| Ok(folders::get(c, id)?.map(|f| f.account_id)));
@@ -609,42 +623,48 @@ pub(super) async fn move_email(deps: &McpDeps, p: MoveEmailParams) -> Outcome {
     };
     let o = deps
         .actions
-        .move_to(id, from, target)
+        .move_to(id, from, target, &caller.grants)
         .await
         .map_err(|r| refused("move_email", r, absent))?;
     let message = with_note(format!("Moved email {id} to folder {target}."), &o.result);
     Ok(Done::written(message, o))
 }
 
-pub(super) async fn archive_email(deps: &McpDeps, p: ArchiveEmailParams) -> Outcome {
+pub(super) async fn archive_email(
+    deps: &McpDeps,
+    p: ArchiveEmailParams,
+    caller: &Caller,
+) -> Outcome {
     let (id, from) = (p.message_id, p.folder_id);
-    blocking(deps, move |db| ensure_exists(db, None, from)).await?;
+    let grants = caller.grants.clone();
+    blocking(deps, move |db| ensure_visible(db, &grants, None, from)).await?;
     let o = deps
         .actions
-        .archive(id, from)
+        .archive(id, from, &caller.grants)
         .await
         .map_err(|r| refused("archive_email", r, absent_from(id, from)))?;
     let message = with_note(format!("Archived email {id}."), &o.result);
     Ok(Done::written(message, o))
 }
 
-pub(super) async fn delete_email(deps: &McpDeps, p: DeleteEmailParams) -> Outcome {
+pub(super) async fn delete_email(deps: &McpDeps, p: DeleteEmailParams, caller: &Caller) -> Outcome {
     let (id, from) = (p.message_id, p.folder_id);
-    blocking(deps, move |db| ensure_exists(db, None, from)).await?;
+    let grants = caller.grants.clone();
+    blocking(deps, move |db| ensure_visible(db, &grants, None, from)).await?;
     let o = deps
         .actions
-        .trash(id, from)
+        .trash(id, from, &caller.grants)
         .await
         .map_err(|r| refused("delete_email", r, absent_from(id, from)))?;
     let message = with_note(format!("Moved email {id} to the trash."), &o.result);
     Ok(Done::written(message, o))
 }
 
-pub(super) async fn set_flags(deps: &McpDeps, p: SetFlagsParams) -> Outcome {
+pub(super) async fn set_flags(deps: &McpDeps, p: SetFlagsParams, caller: &Caller) -> Outcome {
     let id = p.message_id;
     let o = deps
         .actions
-        .set_flags(id, p.seen, p.flagged)
+        .set_flags(id, p.seen, p.flagged, &caller.grants)
         .await
         .map_err(|r| refused("set_flags", r, Absent::Email(id)))?;
     let mut message = format!("Updated the flags of email {id}.");
@@ -657,17 +677,30 @@ pub(super) async fn set_flags(deps: &McpDeps, p: SetFlagsParams) -> Outcome {
     Ok(Done::written(message, o))
 }
 
-pub(super) async fn save_attachment(deps: &McpDeps, p: SaveAttachmentParams) -> Outcome {
+pub(super) async fn save_attachment(
+    deps: &McpDeps,
+    p: SaveAttachmentParams,
+    caller: &Caller,
+) -> Outcome {
     let refuse = |refusal| ToolError::AttachmentRefused {
         tool: "save_attachment",
         refusal,
     };
-    // the mail and account the attachment belongs to, for the log row; looked up before the
-    // file is written, so a failure here never follows a saved file
+    // the mail and the account the save uses for this caller (the first one it may save from,
+    // as the service picks it), for the log row; looked up before the file is written, so a
+    // failure here never follows a saved file
     let id = p.attachment_id;
-    let owner = blocking(deps, move |db| Ok(db.read(|c| attachment_owner(c, id))?)).await?;
+    let grants = caller.grants.clone();
+    let owner = blocking(deps, move |db| {
+        Ok(db.read(|c| attachment_owner(c, id, SAVE_LEVEL, &grants))?)
+    })
+    .await?;
     let (message_id, account_id) = owner.map_or((None, None), |(m, a)| (Some(m), a));
-    let saved = deps.attachments.save(id).await.map_err(refuse)?;
+    let saved = deps
+        .attachments
+        .save(id, &caller.grants)
+        .await
+        .map_err(refuse)?;
     Ok(Done {
         body: format::saved_attachment(&saved.path.to_string_lossy(), saved.renamed),
         summary: UiMessage::new(Code::AttachmentSaved),
@@ -677,7 +710,11 @@ pub(super) async fn save_attachment(deps: &McpDeps, p: SaveAttachmentParams) -> 
     })
 }
 
-pub(super) async fn forward_email(deps: &McpDeps, p: ForwardEmailParams) -> Outcome {
+pub(super) async fn forward_email(
+    deps: &McpDeps,
+    p: ForwardEmailParams,
+    caller: &Caller,
+) -> Outcome {
     let language = parse_language(p.language.as_deref())?;
     let id = p.message_id;
     let req = ForwardRequest {
@@ -692,7 +729,7 @@ pub(super) async fn forward_email(deps: &McpDeps, p: ForwardEmailParams) -> Outc
     };
     let o = deps
         .actions
-        .forward(req)
+        .forward(req, &caller.grants)
         .await
         .map_err(|r| refused("forward_email", r, Absent::Email(id)))?;
     let message = match &o.result {
@@ -703,13 +740,21 @@ pub(super) async fn forward_email(deps: &McpDeps, p: ForwardEmailParams) -> Outc
     Ok(Done::written(message, o))
 }
 
-pub(super) async fn save_style_guide(deps: &McpDeps, p: SaveStyleGuideParams) -> Outcome {
+pub(super) async fn save_style_guide(
+    deps: &McpDeps,
+    p: SaveStyleGuideParams,
+    caller: &Caller,
+) -> Outcome {
     let register = parse_register(&p.register)?;
     let account_id = p.account_id;
-    blocking(deps, move |db| ensure_exists(db, Some(account_id), None)).await?;
+    let grants = caller.grants.clone();
+    blocking(deps, move |db| {
+        ensure_visible(db, &grants, Some(account_id), None)
+    })
+    .await?;
     let o = deps
         .actions
-        .save_style_guide(account_id, register, p.text)
+        .save_style_guide(account_id, register, p.text, &caller.grants)
         .await
         .map_err(|r| refused("save_style_guide", r, Absent::Account(account_id)))?;
     let message = format!(
@@ -722,13 +767,13 @@ pub(super) async fn save_style_guide(deps: &McpDeps, p: SaveStyleGuideParams) ->
 pub(super) async fn mark_processed(
     deps: &McpDeps,
     p: MarkProcessedParams,
-    client_name: &str,
+    caller: &Caller,
 ) -> Outcome {
     let id = p.message_id;
     let processed = p.processed.unwrap_or(true);
     let o = deps
         .actions
-        .mark_processed(id, p.note, processed, client_name)
+        .mark_processed(id, p.note, processed, &caller.name, &caller.grants)
         .await
         .map_err(|r| refused("mark_processed", r, Absent::Email(id)))?;
     let r = &o.result;

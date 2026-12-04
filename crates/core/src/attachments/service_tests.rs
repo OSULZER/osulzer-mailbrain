@@ -25,6 +25,8 @@ struct Fx {
     db: Db,
     imap: SharedFakeImap,
     acc: i64,
+    /// The agent's level for `acc`.
+    level: u8,
     msg: i64,
     save: PathBuf,
     _tmp: tempfile::TempDir,
@@ -46,7 +48,6 @@ fn fx(level: u8) -> Fx {
                 },
                 1,
             )?;
-            accounts::set_permission_level(c, acc, level)?;
             let folder = |path: &str, role: Option<FolderRole>, uv: u32| {
                 let id = folders::upsert(c, acc, path, role).unwrap();
                 folders::set_state(c, id, uv, None, 0).unwrap();
@@ -98,6 +99,7 @@ fn fx(level: u8) -> Fx {
         db,
         imap,
         acc,
+        level,
         msg,
         save,
         _tmp: tmp,
@@ -105,6 +107,18 @@ fn fx(level: u8) -> Fx {
 }
 
 impl Fx {
+    /// The grants of an agent with the fixture's level for its account.
+    fn g(&self) -> Grants {
+        self.g_at(self.level)
+    }
+
+    fn g_at(&self, level: u8) -> Grants {
+        Grants::Client {
+            client_id: 1,
+            levels: [(self.acc, level)].into(),
+        }
+    }
+
     /// Adds an attachment row (status from type and size, like the sync) and returns its id.
     fn attach(&self, part: &str, name: &str, mime: &str, encoding: Option<&str>, size: u32) -> i64 {
         let (msg, part_s) = (self.msg, part.to_string());
@@ -184,7 +198,7 @@ async fn done_text_is_paged_without_a_connection() {
     let id = f.attach("2", "notiz.txt", "text/plain", None, 10);
     f.db.write(|c| attachments::set_done(c, id, "Hallo Welt", Some("h"), 1))
         .unwrap();
-    let t = f.svc.get_text(id, 6, 3).await.unwrap();
+    let t = f.svc.get_text(id, 6, 3, &f.g()).await.unwrap();
     assert_eq!(t.text.as_deref(), Some("Wel"));
     assert_eq!((t.offset, t.truncated, t.total_chars), (6, true, 10));
     assert_eq!(t.note, None);
@@ -200,7 +214,7 @@ async fn done_text_is_paged_without_a_connection() {
             inline: false,
         }
     );
-    let all = f.svc.get_text(id, 0, 100).await.unwrap();
+    let all = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(
         (all.text.as_deref(), all.truncated),
         (Some("Hallo Welt"), false)
@@ -215,7 +229,7 @@ async fn pending_is_fetched_extracted_and_stored_then_served_offline() {
     let id = f.attach("2", "notiz.txt", "text/plain", Some("base64"), 18);
     f.serve("INBOX", 10, "2", b"SGFsbG8gQW5oYW5n\r\n");
     assert!(queued(&f.db, id, "extract"));
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(t.text.as_deref(), Some("Hallo Anhang"));
     assert_eq!(t.attachment.status, AttachmentStatus::Done);
     assert_eq!(t.note, None);
@@ -237,9 +251,9 @@ async fn pending_is_fetched_extracted_and_stored_then_served_offline() {
     assert!(!queued(&f.db, id, "extract"));
     assert!(queued(&f.db, id, "embed"));
     // a second call and a save need no connection
-    let again = f.svc.get_text(id, 0, 100).await.unwrap();
+    let again = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(again.text.as_deref(), Some("Hallo Anhang"));
-    let path = f.svc.save(id).await;
+    let path = f.svc.save(id, &f.g()).await;
     assert_eq!(f.connects(), 1);
     assert!(path.is_err(), "level 1 cannot save");
 }
@@ -249,13 +263,13 @@ async fn skipped_type_and_failed_give_a_note_without_a_connection() {
     let f = fx(3);
     let img = f.attach("2", "bild.png", "image/png", None, 10);
     assert_eq!(f.row(img).status, AttachmentStatus::SkippedType);
-    let t = f.svc.get_text(img, 0, 100).await.unwrap();
+    let t = f.svc.get_text(img, 0, 100, &f.g()).await.unwrap();
     assert_eq!((t.text, t.note), (None, Some(NOTE_UNSUPPORTED)));
     assert_eq!(t.attachment.status, AttachmentStatus::SkippedType);
 
     let bad = f.attach("3", "kaputt.pdf", "application/pdf", None, 10);
     f.set_status(bad, AttachmentStatus::Failed);
-    let t = f.svc.get_text(bad, 0, 100).await.unwrap();
+    let t = f.svc.get_text(bad, 0, 100, &f.g()).await.unwrap();
     assert_eq!((t.text, t.note), (None, Some(NOTE_FAILED)));
     assert_eq!(f.connects(), 0);
 }
@@ -266,14 +280,14 @@ async fn skipped_size_is_extracted_on_demand_up_to_the_save_limit() {
     let id = f.attach("2", "gross.txt", "text/plain", None, 5);
     f.set_status(id, AttachmentStatus::SkippedSize);
     f.serve("INBOX", 10, "2", b"Gross");
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(t.text.as_deref(), Some("Gross"));
     assert_eq!(f.row(id).status, AttachmentStatus::Done);
 
     let huge = f.attach("3", "riesig.txt", "text/plain", None, 200 * 1024 * 1024);
     f.set_status(huge, AttachmentStatus::SkippedSize);
     assert_eq!(
-        f.svc.get_text(huge, 0, 100).await,
+        f.svc.get_text(huge, 0, 100, &f.g()).await,
         Err(AttachmentRefusal::TooLarge)
     );
     assert_eq!(f.connects(), 1);
@@ -290,7 +304,7 @@ async fn moved_mail_is_found_by_message_id_in_another_folder() {
         .unwrap()
         .search_hits
         .insert("Archiv".into(), vec![55]);
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(t.text.as_deref(), Some("Verschoben"));
     let calls = f.calls();
     assert_eq!(calls[0], "fetch_part INBOX 1 10 2");
@@ -313,10 +327,13 @@ async fn deleted_mail_is_gone_while_stored_text_still_works_offline() {
     let f = fx(3);
     let pending = f.attach("2", "weg.txt", "text/plain", None, 9);
     assert_eq!(
-        f.svc.get_text(pending, 0, 100).await,
+        f.svc.get_text(pending, 0, 100, &f.g()).await,
         Err(AttachmentRefusal::Gone)
     );
-    assert_eq!(f.svc.save(pending).await, Err(AttachmentRefusal::Gone));
+    assert_eq!(
+        f.svc.save(pending, &f.g()).await,
+        Err(AttachmentRefusal::Gone)
+    );
     assert_eq!(f.row(pending).status, AttachmentStatus::Pending);
     {
         let s = f.imap.lock().unwrap();
@@ -327,7 +344,7 @@ async fn deleted_mail_is_gone_while_stored_text_still_works_offline() {
         .unwrap();
     // even with the server unreachable
     f.imap.lock().unwrap().connect_error = Some(ActionError::Connection("x".into()));
-    let t = f.svc.get_text(done, 0, 100).await.unwrap();
+    let t = f.svc.get_text(done, 0, 100, &f.g()).await.unwrap();
     assert_eq!(t.text.as_deref(), Some("Gespeichert"));
 }
 
@@ -337,16 +354,16 @@ async fn connection_and_login_errors_are_mapped() {
     let id = f.attach("2", "a.txt", "text/plain", None, 9);
     f.imap.lock().unwrap().connect_error = Some(ActionError::Connection("x".into()));
     assert_eq!(
-        f.svc.get_text(id, 0, 100).await,
+        f.svc.get_text(id, 0, 100, &f.g()).await,
         Err(AttachmentRefusal::Connection)
     );
     f.imap.lock().unwrap().connect_error = Some(ActionError::Auth);
     assert_eq!(
-        f.svc.get_text(id, 0, 100).await,
+        f.svc.get_text(id, 0, 100, &f.g()).await,
         Err(AttachmentRefusal::Auth)
     );
     assert_eq!(
-        f.svc.get_text(9999, 0, 100).await,
+        f.svc.get_text(9999, 0, 100, &f.g()).await,
         Err(AttachmentRefusal::NotFound)
     );
 }
@@ -363,7 +380,7 @@ async fn message_id_fallback_skips_a_hit_without_the_part() {
         s.search_hits.insert("INBOX".into(), vec![77]);
     }
     f.serve("INBOX", 77, "2", b"Gefunden");
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(t.text.as_deref(), Some("Gefunden"));
     let calls = f.calls();
     assert!(
@@ -390,12 +407,12 @@ async fn unreadable_skipped_size_is_failed_at_once() {
     let id = f.attach("2", "gross.txt", "text/plain", None, 9);
     f.set_status(id, AttachmentStatus::SkippedSize);
     f.serve("INBOX", 10, "2", b"BAD bytes");
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!((t.text, t.note), (None, Some(NOTE_FAILED)));
     assert_eq!(t.attachment.status, AttachmentStatus::Failed);
     assert_eq!(f.row(id).status, AttachmentStatus::Failed);
     // not fetched or parsed again
-    let again = f.svc.get_text(id, 0, 100).await.unwrap();
+    let again = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(again.note, Some(NOTE_FAILED));
     assert_eq!(f.connects(), 1);
 }
@@ -410,12 +427,12 @@ async fn unreadable_pending_is_charged_like_the_stage_does() {
         f.db.read(|c| queue::attempts(c, "attachment", id, queue::STAGE_EXTRACT))
             .unwrap()
     };
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(t.note, Some(NOTE_FAILED));
     assert_eq!(t.attachment.status, AttachmentStatus::Pending);
     assert_eq!(attempts(&f), Some(1));
     for _ in 1..queue::MAX_ATTEMPTS {
-        f.svc.get_text(id, 0, 100).await.unwrap();
+        f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     }
     assert_eq!(attempts(&f), Some(queue::MAX_ATTEMPTS));
     assert_eq!(f.row(id).status, AttachmentStatus::Failed);
@@ -434,7 +451,11 @@ async fn a_crash_during_on_demand_extraction_counts_as_an_attempt() {
     let pending = f.attach("2", "toedlich.txt", "text/plain", None, 9);
     f.serve("INBOX", 10, "2", b"KILLER pending bytes");
     // Dropping the call mid-extraction leaves the database as a crash would.
-    let r = tokio::time::timeout(Duration::from_millis(400), f.svc.get_text(pending, 0, 100)).await;
+    let r = tokio::time::timeout(
+        Duration::from_millis(400),
+        f.svc.get_text(pending, 0, 100, &f.g()),
+    )
+    .await;
     assert!(r.is_err());
     let attempts =
         f.db.read(|c| queue::attempts(c, "attachment", pending, queue::STAGE_EXTRACT))
@@ -445,8 +466,11 @@ async fn a_crash_during_on_demand_extraction_counts_as_an_attempt() {
     f.serve("INBOX", 10, "3", b"KILLER stranded bytes");
     f.db.write(|c| queue::complete(c, "attachment", stranded, queue::STAGE_EXTRACT))
         .unwrap();
-    let r =
-        tokio::time::timeout(Duration::from_millis(400), f.svc.get_text(stranded, 0, 100)).await;
+    let r = tokio::time::timeout(
+        Duration::from_millis(400),
+        f.svc.get_text(stranded, 0, 100, &f.g()),
+    )
+    .await;
     assert!(r.is_err());
     let attempts =
         f.db.read(|c| queue::attempts(c, "attachment", stranded, queue::STAGE_EXTRACT))
@@ -456,7 +480,11 @@ async fn a_crash_during_on_demand_extraction_counts_as_an_attempt() {
     let big = f.attach("4", "gross.txt", "text/plain", None, 9);
     f.set_status(big, AttachmentStatus::SkippedSize);
     f.serve("INBOX", 10, "4", b"KILLER big bytes");
-    let r = tokio::time::timeout(Duration::from_millis(400), f.svc.get_text(big, 0, 100)).await;
+    let r = tokio::time::timeout(
+        Duration::from_millis(400),
+        f.svc.get_text(big, 0, 100, &f.g()),
+    )
+    .await;
     assert!(r.is_err());
     assert_eq!(f.row(big).status, AttachmentStatus::Failed);
 }
@@ -475,7 +503,7 @@ async fn hung_on_demand_extraction_is_final() {
     f.svc.extract_timeout = Duration::from_millis(50);
     let id = f.attach("2", "haengt.txt", "text/plain", None, 9);
     f.serve("INBOX", 10, "2", b"SLOW service unique bytes");
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!((t.text, t.note), (None, Some(NOTE_FAILED)));
     assert_eq!(t.attachment.status, AttachmentStatus::Failed);
     assert_eq!(f.row(id).status, AttachmentStatus::Failed);
@@ -489,7 +517,7 @@ async fn paused_extraction_answers_with_a_note_and_charges_nothing() {
     f.svc.max_hung = 0;
     let id = f.attach("2", "notiz.txt", "text/plain", None, 9);
     f.serve("INBOX", 10, "2", b"Inhalt");
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!((t.text, t.note), (None, Some(NOTE_PAUSED)));
     assert_eq!(f.row(id).status, AttachmentStatus::Pending);
     assert_eq!(
@@ -501,7 +529,7 @@ async fn paused_extraction_answers_with_a_note_and_charges_nothing() {
     // stored text is still served
     f.db.write(|c| attachments::set_done(c, id, "Gespeichert", None, 1))
         .unwrap();
-    let t = f.svc.get_text(id, 0, 100).await.unwrap();
+    let t = f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     assert_eq!(t.text.as_deref(), Some("Gespeichert"));
     assert!(NOTE_PAUSED.contains("restart the Mailbrain app"));
 }
@@ -514,7 +542,7 @@ async fn a_hung_extraction_is_counted_until_its_thread_ends() {
     let id = f.attach("2", "haengt.txt", "text/plain", None, 9);
     f.serve("INBOX", 10, "2", b"SLOW counted unique bytes");
     let before = run::hung_threads();
-    f.svc.get_text(id, 0, 100).await.unwrap();
+    f.svc.get_text(id, 0, 100, &f.g()).await.unwrap();
     // other tests may add or end hung threads meanwhile; this one is still running
     assert!(run::hung_threads() >= 1, "{before}");
 }
@@ -526,20 +554,20 @@ async fn save_writes_into_the_target_folder_and_never_overwrites() {
     let f = fx(2);
     let id = f.attach("2", "Rechnung.pdf", "application/pdf", None, 7);
     f.serve("INBOX", 10, "2", b"PDFDATA");
-    let saved = f.svc.save(id).await.unwrap();
+    let saved = f.svc.save(id, &f.g()).await.unwrap();
     assert_eq!(saved.renamed, Renamed::No);
     let first = saved.path;
     assert_eq!(first, f.save.join("Rechnung.pdf"));
     assert!(first.is_absolute());
     assert_eq!(std::fs::read(&first).unwrap(), b"PDFDATA");
     // the second save is a cache hit and gets " (2)"
-    let second = f.svc.save(id).await.unwrap().path;
+    let second = f.svc.save(id, &f.g()).await.unwrap().path;
     assert_eq!(second, f.save.join("Rechnung (2).pdf"));
     assert_eq!(std::fs::read(&second).unwrap(), b"PDFDATA");
     assert_eq!(f.connects(), 1);
     // a file the user put there is kept
     std::fs::write(f.save.join("Rechnung (3).pdf"), b"eigene Datei").unwrap();
-    let fourth = f.svc.save(id).await.unwrap().path;
+    let fourth = f.svc.save(id, &f.g()).await.unwrap().path;
     assert_eq!(fourth, f.save.join("Rechnung (4).pdf"));
     assert_eq!(
         std::fs::read(f.save.join("Rechnung (3).pdf")).unwrap(),
@@ -555,7 +583,7 @@ async fn saved_files_carry_the_mark_of_the_web() {
     let f = fx(2);
     let id = f.attach("2", "Rechnung.pdf", "application/pdf", None, 7);
     f.serve("INBOX", 10, "2", b"PDFDATA");
-    let path = f.svc.save(id).await.unwrap().path;
+    let path = f.svc.save(id, &f.g()).await.unwrap().path;
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
     let mark = std::fs::read_to_string(PathBuf::from(stream)).unwrap();
@@ -570,7 +598,7 @@ async fn save_decodes_the_transfer_encoding() {
     let f = fx(2);
     let id = f.attach("2", "notiz.txt", "text/plain", Some("base64"), 18);
     f.serve("INBOX", 10, "2", b"SGFsbG8gQW5oYW5n\r\n");
-    let p = f.svc.save(id).await.unwrap().path;
+    let p = f.svc.save(id, &f.g()).await.unwrap().path;
     assert_eq!(std::fs::read(p).unwrap(), b"Hallo Anhang");
 }
 
@@ -579,7 +607,7 @@ async fn saving_an_attachment_with_broken_base64_is_refused() {
     let f = fx(2);
     let id = f.attach("2", "notiz.txt", "text/plain", Some("base64"), 9);
     f.serve("INBOX", 10, "2", b"SGVs*bG8=");
-    assert_eq!(f.svc.save(id).await, Err(AttachmentRefusal::Failed));
+    assert_eq!(f.svc.save(id, &f.g()).await, Err(AttachmentRefusal::Failed));
     // nothing written, nothing cached
     assert!(!f.save.exists() || std::fs::read_dir(&f.save).unwrap().next().is_none());
     assert!(f.svc.cache().get(id).is_none());
@@ -600,26 +628,84 @@ async fn hostile_file_names_stay_inside_the_target_folder() {
         let part = (i + 2).to_string();
         let id = f.attach(&part, name, "application/octet-stream", None, 1);
         f.serve("INBOX", 10, &part, b"x");
-        let p = f.svc.save(id).await.unwrap().path;
+        let p = f.svc.save(id, &f.g()).await.unwrap().path;
         assert_eq!(p.parent(), Some(f.save.as_path()), "{name}");
     }
 }
 
 #[tokio::test]
-async fn level_one_cannot_save() {
+async fn attachment_save_needs_pair_level() {
     let f = fx(1);
     let id = f.attach("2", "Rechnung.pdf", "application/pdf", None, 7);
     f.serve("INBOX", 10, "2", b"PDFDATA");
     assert_eq!(
-        f.svc.save(id).await,
+        f.svc.save(id, &f.g()).await,
         Err(AttachmentRefusal::Permission { needed: 2, have: 1 })
     );
     assert_eq!(f.connects(), 0);
     assert!(!f.save.exists());
-    // the level is read at call time
-    f.db.write(|c| accounts::set_permission_level(c, f.acc, 2))
-        .unwrap();
-    assert!(f.svc.save(id).await.is_ok());
+    // the grants are read at call time
+    assert!(f.svc.save(id, &f.g_at(2)).await.is_ok());
+}
+
+#[tokio::test]
+async fn an_ungranted_attachment_is_not_found() {
+    let f = fx(3);
+    let id = f.attach("2", "Rechnung.pdf", "application/pdf", None, 7);
+    f.serve("INBOX", 10, "2", b"PDFDATA");
+    let nobody = Grants::Client {
+        client_id: 1,
+        levels: Default::default(),
+    };
+    assert_eq!(
+        f.svc.save(id, &nobody).await,
+        Err(AttachmentRefusal::NotFound)
+    );
+    assert_eq!(
+        f.svc.get_text(id, 0, 100, &nobody).await,
+        Err(AttachmentRefusal::NotFound)
+    );
+    // exactly like an id that does not exist
+    assert_eq!(
+        f.svc.save(9999, &nobody).await,
+        Err(AttachmentRefusal::NotFound)
+    );
+    assert_eq!(f.connects(), 0);
+    assert!(!f.save.exists());
+    // the app (unrestricted) is never limited
+    assert!(f.svc.save(id, &Grants::Unrestricted).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_mail_without_locations_is_not_found_for_an_agent_and_gone_for_the_app() {
+    let f = fx(3);
+    let id = f.attach("2", "weg.txt", "text/plain", None, 9);
+    let msg = f.msg;
+    f.db.write(|c| {
+        c.execute("DELETE FROM message_locations WHERE message_id = ?1", [msg])?;
+        Ok(())
+    })
+    .unwrap();
+    // an agent, even with full access to the mail's former mailbox: like an unknown id
+    assert_eq!(
+        f.svc.save(id, &f.g()).await,
+        Err(AttachmentRefusal::NotFound)
+    );
+    assert_eq!(
+        f.svc.get_text(id, 0, 100, &f.g()).await,
+        Err(AttachmentRefusal::NotFound)
+    );
+    // the app sees the attachment, but there is no server copy left to fetch
+    assert_eq!(
+        f.svc.save(id, &Grants::Unrestricted).await,
+        Err(AttachmentRefusal::Gone)
+    );
+    assert_eq!(
+        f.svc.get_text(id, 0, 100, &Grants::Unrestricted).await,
+        Err(AttachmentRefusal::Gone)
+    );
+    assert_eq!(f.connects(), 0);
+    assert!(!f.save.exists());
 }
 
 #[tokio::test]
@@ -632,7 +718,10 @@ async fn too_large_attachments_are_refused_before_connecting() {
         None,
         200 * 1024 * 1024,
     );
-    assert_eq!(f.svc.save(id).await, Err(AttachmentRefusal::TooLarge));
+    assert_eq!(
+        f.svc.save(id, &f.g()).await,
+        Err(AttachmentRefusal::TooLarge)
+    );
     assert_eq!(f.connects(), 0);
     // larger on the server than announced
     let id = f.attach("3", "klein.zip", "application/zip", None, 4);
@@ -640,7 +729,10 @@ async fn too_large_attachments_are_refused_before_connecting() {
         ("INBOX".into(), 10, "3".into()),
         vec![0; (SAVE_MAX_BYTES + 1) as usize],
     );
-    assert_eq!(f.svc.save(id).await, Err(AttachmentRefusal::TooLarge));
+    assert_eq!(
+        f.svc.save(id, &f.g()).await,
+        Err(AttachmentRefusal::TooLarge)
+    );
     assert!(!f.save.join("klein.zip").exists());
 }
 
@@ -777,10 +869,10 @@ async fn save_appends_txt_to_unsafe_types_and_counts_before_the_last_extension()
     let f = fx(2);
     let id = f.attach("2", "rechnung.pdf.lnk", "application/octet-stream", None, 1);
     f.serve("INBOX", 10, "2", b"x");
-    let first = f.svc.save(id).await.unwrap();
+    let first = f.svc.save(id, &f.g()).await.unwrap();
     assert_eq!(first.renamed, Renamed::UnsafeType);
     assert_eq!(first.path, f.save.join("rechnung.pdf.lnk.txt"));
-    let second = f.svc.save(id).await.unwrap();
+    let second = f.svc.save(id, &f.g()).await.unwrap();
     assert_eq!(second.renamed, Renamed::UnsafeType);
     assert_eq!(second.path, f.save.join("rechnung.pdf.lnk (2).txt"));
     assert_eq!(std::fs::read(&second.path).unwrap(), b"x");
@@ -801,7 +893,7 @@ async fn office_and_zip_files_keep_their_name_with_the_mark_of_the_web() {
         let part = (i + 2).to_string();
         let id = f.attach(&part, name, "application/octet-stream", None, 1);
         f.serve("INBOX", 10, &part, b"x");
-        let saved = f.svc.save(id).await.unwrap();
+        let saved = f.svc.save(id, &f.g()).await.unwrap();
         assert_eq!(saved.renamed, Renamed::No, "{name}");
         assert_eq!(saved.path, f.save.join(name));
         let mut stream = saved.path.as_os_str().to_owned();
@@ -821,7 +913,7 @@ async fn a_failed_mark_renames_a_mark_dependent_file_to_txt() {
     // a file of the user is never overwritten
     std::fs::create_dir_all(&f.save).unwrap();
     std::fs::write(f.save.join("a.doc.txt"), b"eigene Datei").unwrap();
-    let saved = f.svc.save(id).await.unwrap();
+    let saved = f.svc.save(id, &f.g()).await.unwrap();
     assert_eq!(saved.renamed, Renamed::Unmarked);
     assert_eq!(saved.path, f.save.join("a.doc (2).txt"));
     assert_eq!(std::fs::read(&saved.path).unwrap(), b"x");
@@ -830,7 +922,7 @@ async fn a_failed_mark_renames_a_mark_dependent_file_to_txt() {
         b"eigene Datei"
     );
     assert!(!f.save.join("a.doc").exists());
-    let again = f.svc.save(id).await.unwrap();
+    let again = f.svc.save(id, &f.g()).await.unwrap();
     assert_eq!(again.path, f.save.join("a.doc (3).txt"));
     assert!(!f.save.join("a.doc").exists());
 }
@@ -898,7 +990,7 @@ async fn a_failed_mark_keeps_the_name_of_other_safe_types() {
     f.svc.marker = no_mark;
     let id = f.attach("2", "a.pdf", "application/pdf", None, 1);
     f.serve("INBOX", 10, "2", b"x");
-    let saved = f.svc.save(id).await.unwrap();
+    let saved = f.svc.save(id, &f.g()).await.unwrap();
     assert_eq!(saved.renamed, Renamed::No);
     assert_eq!(saved.path, f.save.join("a.pdf"));
 }
@@ -1063,5 +1155,44 @@ fn attachment_refusals_become_messages() {
     assert_eq!(
         AttachmentRefusal::SaveFailed.message(),
         UiMessage::new(Code::AttachmentSaveFailed)
+    );
+}
+
+#[tokio::test]
+async fn attachment_owner_picks_an_account_the_caller_may_save_from() {
+    let fx = fx(1);
+    let id = fx.attach("2", "a.pdf", "application/pdf", None, 10);
+    // the mail lies in a second mailbox too, after the fixture's inbox
+    let other = fx
+        .db
+        .write(|c| {
+            let b = accounts::insert(c, &crate::db::testutil::new_account("b@x.de"), 1)?;
+            let f = folders::upsert(c, b, "INBOX", Some(FolderRole::Inbox))?;
+            messages::upsert_location(c, fx.msg, f, 5, &[], &[])?;
+            Ok(b)
+        })
+        .unwrap();
+    let owner = |g: &Grants| fx.db.read(|c| attachment_owner(c, id, 2, g)).unwrap();
+    // the app: the first location
+    assert_eq!(owner(&Grants::Unrestricted), Some((fx.msg, Some(fx.acc))));
+    // level 1 on the first mailbox, 2 on the second: the second one saves
+    let both = Grants::Client {
+        client_id: 1,
+        levels: [(fx.acc, 1), (other, 2)].into(),
+    };
+    assert_eq!(owner(&both), Some((fx.msg, Some(other))));
+    // seen, but nowhere with level 2: no account
+    assert_eq!(owner(&fx.g()), Some((fx.msg, None)));
+    // not seen at all: like an unknown attachment
+    let nobody = Grants::Client {
+        client_id: 1,
+        levels: Default::default(),
+    };
+    assert_eq!(owner(&nobody), None);
+    assert_eq!(
+        fx.db
+            .read(|c| attachment_owner(c, 9999, 2, &Grants::Unrestricted))
+            .unwrap(),
+        None
     );
 }

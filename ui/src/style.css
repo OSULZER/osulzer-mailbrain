@@ -371,6 +371,15 @@ p { margin: 0; }
 .sig-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
 .recipient { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .recipient-entry { overflow-wrap: anywhere; }
+.access-list { display: flex; flex-direction: column; gap: 8px; }
+.access-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-weight: 400; font-size: 1rem; }
+.access-name { overflow-wrap: anywhere; }
+.access-fieldset { display: flex; flex-direction: column; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.access-fieldset legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.client-grants { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.client-grants > p { margin: 0; }
+.access-empty { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.access-empty p { margin: 0; }
 .entry-undo, .entry-undone { padding: 0 12px 8px; }
 .entry-undo { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 
