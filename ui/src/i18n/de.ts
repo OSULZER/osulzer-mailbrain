@@ -65,7 +65,7 @@ export const de = {
   'folder_role.trash': 'Papierkorb',
   'folder_role.drafts': 'Entwürfe',
   'folder_role.sent': 'Gesendet',
-  'msg.refusal_permission': 'Die Rechte-Stufe des Kontos ist {have}; diese Aktion braucht Stufe {needed}.',
+  'msg.refusal_permission': 'Die Stufe des Agenten für dieses Postfach ist {have}; diese Aktion braucht Stufe {needed}.',
   'msg.refusal_no_smtp': 'Für das Konto sind keine SMTP-Einstellungen hinterlegt.',
   'msg.refusal_no_folder': 'Das Konto hat keinen Ordner „{role}“.',
   'msg.refusal_not_found': 'Nicht gefunden.',

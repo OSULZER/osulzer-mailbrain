@@ -1,6 +1,5 @@
 //! The eleven read tools over the core queries and the attachment service.
 
-use mailbrain_core::access::Grants;
 use mailbrain_core::db::{accounts, recipients, settings, signatures, style_guides};
 use mailbrain_core::i18n::message::{Code, UiMessage};
 use mailbrain_core::query::read::{self, ListRequest, TextState, DEFAULT_MAX_CHARS};
@@ -16,8 +15,8 @@ use time::macros::format_description;
 use time::{Date, OffsetDateTime};
 
 use super::{
-    blocking, ensure_exists, parse_register, Access, Done, Outcome, ToolSpec, CURSOR_EXPECTED,
-    DATE_EXPECTED, SINCE_EXPECTED,
+    blocking, ensure_visible, parse_register, Access, Caller, Done, Outcome, ToolSpec,
+    CURSOR_EXPECTED, DATE_EXPECTED, SINCE_EXPECTED,
 };
 use crate::format::{self, AccountRow, Entity, ToolError};
 use crate::McpDeps;
@@ -134,9 +133,9 @@ pub(super) struct GetAttachmentParams {
 pub(super) const TOOLS: [ToolSpec; 11] = [
     ToolSpec {
         name: "list_accounts",
-        description: "List the mail accounts with their ids, sync state, permission level (1 read only, \
-             2 also drafts, 3 also sending and changing mailboxes), signatures and number of \
-             allowed recipients. Use an account id to filter list_folders, list_emails or \
+        description: "List the mail accounts you have access to with their ids, sync state, your \
+             permission level for each (1 read only, 2 also drafts, 3 also sending and changing \
+             mailboxes), signatures and number of allowed recipients. Use an account id to filter list_folders, list_emails or \
              search_emails.",
         access: Access::Read,
         schema: schema_for_empty_input,
@@ -262,13 +261,16 @@ pub(super) const TOOLS: [ToolSpec; 11] = [
     },
 ];
 
-pub(super) async fn list_accounts(deps: &McpDeps) -> Outcome {
-    let list = blocking(deps, |db| {
+pub(super) async fn list_accounts(deps: &McpDeps, caller: &Caller) -> Outcome {
+    let grants = caller.grants.clone();
+    let list = blocking(deps, move |db| {
         Ok(db.read(|c| {
             read::list_accounts(c)?
                 .into_iter()
+                .filter(|info| grants.sees(info.id))
                 .map(|info| {
                     Ok(AccountRow {
+                        level: grants.level(info.id),
                         signatures: signatures::list(c, info.id)?,
                         allowed_recipients: recipients::list(c, info.id)?.len(),
                         info,
@@ -284,9 +286,10 @@ pub(super) async fn list_accounts(deps: &McpDeps) -> Outcome {
     ))
 }
 
-pub(super) async fn list_folders(deps: &McpDeps, p: ListFoldersParams) -> Outcome {
+pub(super) async fn list_folders(deps: &McpDeps, p: ListFoldersParams, caller: &Caller) -> Outcome {
+    let grants = caller.grants.clone();
     let list = blocking(deps, move |db| {
-        ensure_exists(db, Some(p.account_id), None)?;
+        ensure_visible(db, &grants, Some(p.account_id), None)?;
         Ok(db.read(|c| read::list_folders(c, p.account_id))?)
     })
     .await?;
@@ -296,7 +299,7 @@ pub(super) async fn list_folders(deps: &McpDeps, p: ListFoldersParams) -> Outcom
     ))
 }
 
-pub(super) async fn search_emails(deps: &McpDeps, p: SearchParams) -> Outcome {
+pub(super) async fn search_emails(deps: &McpDeps, p: SearchParams, caller: &Caller) -> Outcome {
     let req = SearchRequest {
         query: p.query,
         account_id: p.account_id,
@@ -315,10 +318,14 @@ pub(super) async fn search_emails(deps: &McpDeps, p: SearchParams) -> Outcome {
         has_attachment: p.has_attachment,
         limit: p.limit,
         cursor: checked_cursor(p.cursor)?,
-        visible_accounts: None,
+        visible_accounts: caller.grants.account_ids(),
     };
     let (account_id, folder_id) = (req.account_id, req.folder_id);
-    blocking(deps, move |db| ensure_exists(db, account_id, folder_id)).await?;
+    let grants = caller.grants.clone();
+    blocking(deps, move |db| {
+        ensure_visible(db, &grants, account_id, folder_id)
+    })
+    .await?;
     let r = search::search(&deps.db, &deps.embedder, deps.store.as_ref(), req).await?;
     Ok(Done::read(
         format::search(&r),
@@ -326,7 +333,7 @@ pub(super) async fn search_emails(deps: &McpDeps, p: SearchParams) -> Outcome {
     ))
 }
 
-pub(super) async fn list_emails(deps: &McpDeps, p: ListEmailsParams) -> Outcome {
+pub(super) async fn list_emails(deps: &McpDeps, p: ListEmailsParams, caller: &Caller) -> Outcome {
     let since = p
         .since
         .map(|t| {
@@ -364,10 +371,11 @@ pub(super) async fn list_emails(deps: &McpDeps, p: ListEmailsParams) -> Outcome 
             Some(c) if c.starts_with("k:") => Some(c),
             other => checked_cursor(other)?,
         },
-        visible_accounts: None,
+        visible_accounts: caller.grants.account_ids(),
     };
+    let grants = caller.grants.clone();
     let page = blocking(deps, move |db| {
-        ensure_exists(db, req.account_id, req.folder_id)?;
+        ensure_visible(db, &grants, req.account_id, req.folder_id)?;
         // the only invalid input left for the core is the cursor: a malformed keyset, or an
         // offset cursor for the unprocessed list
         db.read(|c| read::list_emails(c, &req))
@@ -386,13 +394,15 @@ pub(super) async fn list_emails(deps: &McpDeps, p: ListEmailsParams) -> Outcome 
     ))
 }
 
-pub(super) async fn get_email(deps: &McpDeps, p: GetEmailParams) -> Outcome {
+pub(super) async fn get_email(deps: &McpDeps, p: GetEmailParams, caller: &Caller) -> Outcome {
     let id = p.message_id;
     let offset = p.offset.unwrap_or(0) as usize;
     let max_chars = p.max_chars.map_or(DEFAULT_MAX_CHARS, |m| m as usize);
     let raw = p.raw.unwrap_or(false);
+    let visible = caller.grants.account_ids();
+    // a mail without a location in a granted mailbox is `None`, like an unknown id
     let detail = blocking(deps, move |db| {
-        Ok(db.read(|c| read::get_email(c, id, raw, offset, max_chars))?)
+        Ok(db.read(|c| read::get_email(c, id, raw, offset, max_chars, visible.as_deref()))?)
     })
     .await?
     .ok_or(ToolError::NotFound(Entity::Email, id))?;
@@ -407,13 +417,16 @@ pub(super) async fn get_email(deps: &McpDeps, p: GetEmailParams) -> Outcome {
     ))
 }
 
-pub(super) async fn get_attachment(deps: &McpDeps, p: GetAttachmentParams) -> Outcome {
+pub(super) async fn get_attachment(
+    deps: &McpDeps,
+    p: GetAttachmentParams,
+    caller: &Caller,
+) -> Outcome {
     let offset = p.offset.unwrap_or(0) as usize;
     let max_chars = p.max_chars.map_or(DEFAULT_MAX_CHARS, |m| m as usize);
     let text = deps
         .attachments
-        // Task 4: caller grants
-        .get_text(p.attachment_id, offset, max_chars, &Grants::Unrestricted)
+        .get_text(p.attachment_id, offset, max_chars, &caller.grants)
         .await
         .map_err(|refusal| ToolError::AttachmentRefused {
             tool: "get_attachment",
@@ -427,10 +440,11 @@ pub(super) async fn get_attachment(deps: &McpDeps, p: GetAttachmentParams) -> Ou
     Ok(done)
 }
 
-pub(super) async fn get_thread(deps: &McpDeps, p: GetThreadParams) -> Outcome {
+pub(super) async fn get_thread(deps: &McpDeps, p: GetThreadParams, caller: &Caller) -> Outcome {
     let id = p.thread_id;
+    let visible = caller.grants.account_ids();
     let thread = blocking(deps, move |db| {
-        Ok(db.read(|c| read::get_thread(c, id, None))?)
+        Ok(db.read(|c| read::get_thread(c, id, visible.as_deref()))?)
     })
     .await?
     .ok_or(ToolError::NotFound(Entity::Thread, id))?;
@@ -440,13 +454,20 @@ pub(super) async fn get_thread(deps: &McpDeps, p: GetThreadParams) -> Outcome {
     ))
 }
 
-pub(super) async fn get_instructions(deps: &McpDeps, p: GetInstructionsParams) -> Outcome {
+pub(super) async fn get_instructions(
+    deps: &McpDeps,
+    p: GetInstructionsParams,
+    caller: &Caller,
+) -> Outcome {
     let wanted = p.account_id;
+    let grants = caller.grants.clone();
+    // the general text names no mailbox: every agent gets it
     let (general, list) = blocking(deps, move |db| {
-        ensure_exists(db, wanted, None)?;
+        ensure_visible(db, &grants, wanted, None)?;
         Ok(db.read(|c| {
             let list: Vec<_> = accounts::list(c)?
                 .into_iter()
+                .filter(|a| grants.sees(a.id))
                 .map(|a| {
                     let guides = style_guides::list(c, a.id)?;
                     Ok((a, guides))
@@ -468,11 +489,16 @@ pub(super) async fn get_instructions(deps: &McpDeps, p: GetInstructionsParams) -
     ))
 }
 
-pub(super) async fn get_style_samples(deps: &McpDeps, p: GetStyleSamplesParams) -> Outcome {
+pub(super) async fn get_style_samples(
+    deps: &McpDeps,
+    p: GetStyleSamplesParams,
+    caller: &Caller,
+) -> Outcome {
     let register = parse_register(&p.register)?;
     let account_id = p.account_id;
+    let grants = caller.grants.clone();
     let found = blocking(deps, move |db| {
-        ensure_exists(db, Some(account_id), None)?;
+        ensure_visible(db, &grants, Some(account_id), None)?;
         let now = mailbrain_core::util::unix_now();
         db.read(|c| {
             let budget = settings::get_style_char_budget(c)? as usize;
@@ -498,12 +524,14 @@ pub(super) async fn get_style_samples(deps: &McpDeps, p: GetStyleSamplesParams) 
 pub(super) async fn get_recipient_register(
     deps: &McpDeps,
     p: GetRecipientRegisterParams,
+    caller: &Caller,
 ) -> Outcome {
     let account_id = p.account_id;
     let address = p.address.trim().to_lowercase();
     let wanted = address.clone();
+    let grants = caller.grants.clone();
     let info = blocking(deps, move |db| {
-        ensure_exists(db, Some(account_id), None)?;
+        ensure_visible(db, &grants, Some(account_id), None)?;
         db.read(|c| Ok(samples::recipient_register(c, account_id, &wanted)))
             .map_err(ToolError::from)
     })
@@ -518,14 +546,24 @@ pub(super) async fn get_recipient_register(
     ))
 }
 
-pub(super) async fn get_sync_status(deps: &McpDeps) -> Outcome {
-    let (accounts, index) = blocking(deps, |db| {
-        Ok(db.read(|c| Ok((status::all_status(c)?, read::index_status(c)?)))?)
+pub(super) async fn get_sync_status(deps: &McpDeps, caller: &Caller) -> Outcome {
+    let grants = caller.grants.clone();
+    // entries and totals over the granted mailboxes only; the model state names none
+    let (entries, index) = blocking(deps, move |db| {
+        let visible = grants.account_ids();
+        Ok(db.read(|c| {
+            let entries = accounts::list(c)?
+                .into_iter()
+                .filter(|a| grants.sees(a.id))
+                .map(|a| status::account_status(c, a.id))
+                .collect::<mailbrain_core::Result<Vec<_>>>()?;
+            Ok((entries, read::index_status(c, visible.as_deref())?))
+        })?)
     })
     .await?;
     Ok(Done::read(
         format::sync_status(
-            &accounts,
+            &entries,
             &index,
             &deps.embedder.state(),
             &deps.embedder.model_id(),

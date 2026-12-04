@@ -171,7 +171,6 @@ async fn style_samples_without_sent_folder_is_readable_error() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "Task 4: the tools check the caller's grants, not the account level"]
 async fn save_style_guide_logged_as_write_and_needs_level_2() {
     let fx = fx().await;
     let client = fx.connect().await;

@@ -101,6 +101,25 @@ pub fn count(c: &Connection, stage: &str) -> Result<(u32, u32)> {
     )?)
 }
 
+/// `count` over the entries whose mail (or the attachment's mail) has a location in one of
+/// the accounts of the JSON array `accounts`.
+pub fn count_in(c: &Connection, stage: &str, accounts: &str) -> Result<(u32, u32)> {
+    Ok(c.query_row(
+        "SELECT COALESCE(SUM(q.attempts < ?2), 0), COALESCE(SUM(q.attempts >= ?2), 0)
+         FROM index_queue q
+         WHERE q.stage = ?1
+           AND EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+                       WHERE l.message_id = CASE q.object_type
+                               WHEN 'message' THEN q.object_id
+                               WHEN 'attachment' THEN (SELECT a.message_id FROM attachments a
+                                                       WHERE a.id = q.object_id)
+                             END
+                         AND f.account_id IN (SELECT value FROM json_each(?3)))",
+        params![stage, MAX_ATTEMPTS, accounts],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
 /// Message ids of the account that are due: attempts < MAX_ATTEMPTS and
 /// next_attempt_at <= now, newest `messages.date` first.
 pub fn next_batch(

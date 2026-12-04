@@ -21,11 +21,27 @@ pub enum Grants {
 }
 
 impl Grants {
+    /// The client's grants; a revoked or unknown client gets none.
     pub fn load(c: &Connection, client_id: i64) -> Result<Grants> {
-        Ok(Grants::Client {
-            client_id,
-            levels: access::for_client(c, client_id)?,
-        })
+        let live: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM mcp_clients WHERE id = ?1 AND revoked_at IS NULL)",
+            [client_id],
+            |r| r.get(0),
+        )?;
+        let levels = if live {
+            access::for_client(c, client_id)?
+        } else {
+            BTreeMap::new()
+        };
+        Ok(Grants::Client { client_id, levels })
+    }
+
+    /// No mailbox at all (a call without an authenticated client).
+    pub fn none() -> Grants {
+        Grants::Client {
+            client_id: 0,
+            levels: BTreeMap::new(),
+        }
     }
 
     /// 0 = no access, 1 read, 2 drafts, 3 full.
@@ -78,5 +94,19 @@ mod tests {
         let g = db.read(|c| Grants::load(c, cl.id)).unwrap();
         assert_eq!((g.level(acc), g.sees(acc)), (2, true));
         assert_eq!(g.account_ids(), Some(vec![acc]));
+    }
+
+    #[test]
+    fn a_revoked_client_has_no_levels() {
+        let db = Db::open_in_memory().unwrap();
+        let acc = db
+            .read(|c| accounts::insert(c, &new_account("a@example.com"), 1))
+            .unwrap();
+        let (cl, _) = db.read(|c| clients::create(c, "A", 1)).unwrap();
+        db.read(|c| access::set(c, cl.id, acc, 3)).unwrap();
+        db.read(|c| clients::revoke(c, cl.id, 2)).unwrap();
+        let g = db.read(|c| Grants::load(c, cl.id)).unwrap();
+        assert_eq!(g.account_ids(), Some(vec![]));
+        assert_eq!(Grants::none().account_ids(), Some(vec![]));
     }
 }

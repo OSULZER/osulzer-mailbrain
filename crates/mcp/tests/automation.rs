@@ -150,7 +150,6 @@ async fn sending_a_forward_draft_whose_original_is_gone_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "Task 4: the tools check the caller's grants, not the account level"]
 async fn forward_email_refusals() {
     let fx = fx().await;
     fx.writable(2);
@@ -159,8 +158,8 @@ async fn forward_email_refusals() {
     let args = json!({"message_id": fx.mail_a, "to": ["eva@x.de"], "text": "x"});
     assert_eq!(
         call_err(&client, "forward_email", args.clone()).await,
-        "This account allows level 2 actions only; forward_email needs level 3. The user \
-         can raise the level in the Mailbrain app."
+        "Your access to this mailbox allows level 2 actions only; forward_email needs level 3. \
+         The user can raise the level in the Mailbrain app."
     );
     assert_eq!(fx.log().len(), 1);
     assert!(!fx.log()[0].ok);

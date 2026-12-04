@@ -170,8 +170,8 @@ impl From<mailbrain_core::Error> for ToolError {
 fn refusal_message(tool: &str, refusal: &ActionRefusal) -> String {
     match refusal {
         ActionRefusal::Permission { needed, have } => format!(
-            "This account allows level {have} actions only; {tool} needs level {needed}. The \
-                user can raise the level in the Mailbrain app."
+            "Your access to this mailbox allows level {have} actions only; {tool} needs level \
+                {needed}. The user can raise the level in the Mailbrain app."
         ),
         ActionRefusal::NoSmtp => "This account has no SMTP settings; the user can add them in \
             the Mailbrain app."
@@ -300,10 +300,12 @@ fn addresses(list: &[Address]) -> Value {
         .collect()
 }
 
-/// An account with what an agent needs for writing: its signatures and how many allowed
-/// recipients it has.
+/// An account with what an agent needs for writing: the agent's own level on it, its
+/// signatures and how many allowed recipients it has.
 pub(crate) struct AccountRow {
     pub info: AccountInfo,
+    /// The calling agent's level for this mailbox (not the mailbox column).
+    pub level: u8,
     pub signatures: Vec<Signature>,
     pub allowed_recipients: usize,
 }
@@ -322,7 +324,7 @@ pub(crate) fn accounts(list: &[AccountRow]) -> Value {
             json!({
                 "id": a.id,
                 "address": a.address,
-                "permission_level": a.permission_level,
+                "permission_level": row.level,
                 "sync_state": a.sync_state,
                 "signatures": signatures,
                 "allowed_recipients_count": row.allowed_recipients,

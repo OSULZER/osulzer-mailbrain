@@ -10,7 +10,7 @@ use crate::Error;
 /// the text for the app.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ActionRefusal {
-    #[error("the account's permission level is {have}; this action needs level {needed}")]
+    #[error("the agent's level for this mailbox is {have}; this action needs level {needed}")]
     Permission { needed: u8, have: u8 },
     #[error("the account has no SMTP settings; the user must add them in Mailbrain")]
     NoSmtp,

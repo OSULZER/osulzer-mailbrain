@@ -406,7 +406,7 @@ fn storage(paths: &DataPaths) -> Storage {
 
 /// Blocking: reads the database and walks the data folders.
 pub fn index_overview(src: &OverviewSource) -> Result<IndexOverview, Error> {
-    let index = src.db.read(read::index_status)?;
+    let index = src.db.read(|c| read::index_status(c, None))?;
     Ok(IndexOverview {
         index,
         model_state: src.embedder.state(),
@@ -450,7 +450,7 @@ fn sender(name: Option<String>, addr: Option<String>) -> Option<String> {
 
 fn message_view(db: &Db, message_id: i64) -> Result<MessageView, UiMessage> {
     let detail = db
-        .read(|c| read::get_email(c, message_id, false, 0, read::MAX_CHARS_CAP))
+        .read(|c| read::get_email(c, message_id, false, 0, read::MAX_CHARS_CAP, None))
         .map_err(|e| user_error(&e))?
         .ok_or_else(|| UiMessage::new(Code::MailGone))?;
     Ok(MessageView {

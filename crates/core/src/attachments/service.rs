@@ -99,7 +99,7 @@ pub struct AttachmentText {
 pub enum AttachmentRefusal {
     #[error("attachment not found")]
     NotFound,
-    #[error("the account's permission level is {have}; this action needs level {needed}")]
+    #[error("the agent's level for this mailbox is {have}; this action needs level {needed}")]
     Permission { needed: u8, have: u8 },
     #[error(
         "the email is no longer on the mail server (moved or deleted); stored text is still \
@@ -521,17 +521,26 @@ impl AttachmentSource for AttachmentService {
     }
 }
 
-/// The mail of the attachment and the account `save` and `get_text` would use (inbox first,
-/// else the lowest location id; `None` without a location). `None` for an unknown id.
+/// The mail of the attachment and the account an action needing `needed` would use for the
+/// caller: among the accounts where `grants` give at least `needed`, inbox first, else the
+/// lowest location id (`None` when there is no such location). `None` for an unknown id or an
+/// attachment the caller does not see.
 pub fn attachment_owner(
     c: &rusqlite::Connection,
     id: i64,
+    needed: u8,
+    grants: &Grants,
 ) -> crate::Result<Option<(i64, Option<i64>)>> {
     let Some(att) = attachments::get(c, id)? else {
         return Ok(None);
     };
-    let account =
-        lookup::pick(lookup::locations(c, att.message_id)?, None, None).map(|l| l.account_id);
+    let locs = lookup::locations(c, att.message_id)?;
+    if grants.account_ids().is_some() && !locs.iter().any(|l| grants.sees(l.account_id)) {
+        return Ok(None);
+    }
+    let account = lookup::pick_granted(locs, None, None, needed, grants)
+        .ok()
+        .map(|l| l.account_id);
     Ok(Some((att.message_id, account)))
 }
 

@@ -1125,3 +1125,42 @@ fn attachment_refusals_become_messages() {
         UiMessage::new(Code::AttachmentSaveFailed)
     );
 }
+
+#[tokio::test]
+async fn attachment_owner_picks_an_account_the_caller_may_save_from() {
+    let fx = fx(1);
+    let id = fx.attach("2", "a.pdf", "application/pdf", None, 10);
+    // the mail lies in a second mailbox too, after the fixture's inbox
+    let other = fx
+        .db
+        .write(|c| {
+            let b = accounts::insert(c, &crate::db::testutil::new_account("b@x.de"), 1)?;
+            let f = folders::upsert(c, b, "INBOX", Some(FolderRole::Inbox))?;
+            messages::upsert_location(c, fx.msg, f, 5, &[], &[])?;
+            Ok(b)
+        })
+        .unwrap();
+    let owner = |g: &Grants| fx.db.read(|c| attachment_owner(c, id, 2, g)).unwrap();
+    // the app: the first location
+    assert_eq!(owner(&Grants::Unrestricted), Some((fx.msg, Some(fx.acc))));
+    // level 1 on the first mailbox, 2 on the second: the second one saves
+    let both = Grants::Client {
+        client_id: 1,
+        levels: [(fx.acc, 1), (other, 2)].into(),
+    };
+    assert_eq!(owner(&both), Some((fx.msg, Some(other))));
+    // seen, but nowhere with level 2: no account
+    assert_eq!(owner(&fx.g()), Some((fx.msg, None)));
+    // not seen at all: like an unknown attachment
+    let nobody = Grants::Client {
+        client_id: 1,
+        levels: Default::default(),
+    };
+    assert_eq!(owner(&nobody), None);
+    assert_eq!(
+        fx.db
+            .read(|c| attachment_owner(c, 9999, 2, &Grants::Unrestricted))
+            .unwrap(),
+        None
+    );
+}

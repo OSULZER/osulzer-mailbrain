@@ -67,7 +67,7 @@ export const en: Record<Key, string> = {
   'folder_role.trash': 'Trash',
   'folder_role.drafts': 'Drafts',
   'folder_role.sent': 'Sent',
-  'msg.refusal_permission': "The account's permission level is {have}; this action needs level {needed}.",
+  'msg.refusal_permission': "The agent's level for this mailbox is {have}; this action needs level {needed}.",
   'msg.refusal_no_smtp': 'The account has no outgoing server (SMTP) settings.',
   'msg.refusal_no_folder': 'The account has no “{role}” folder.',
   'msg.refusal_not_found': 'Not found.',

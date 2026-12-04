@@ -432,12 +432,16 @@ type Head = (
 /// `raw`: the decoded text as fetched; otherwise the cleaned text (computed on the fly,
 /// without storing it, while the mail is not indexed yet).
 /// `offset` and `max_chars` count chars; `max_chars` is capped at `MAX_CHARS_CAP`.
+///
+/// `visible`: only locations in these accounts are listed and give flags; a mail with none of
+/// them is `None` like an unknown one. `None` shows every location.
 pub fn get_email(
     c: &Connection,
     id: i64,
     raw: bool,
     offset: usize,
     max_chars: usize,
+    visible: Option<&[i64]>,
 ) -> Result<Option<EmailDetail>> {
     let head: Option<Head> = c
         .query_row(
@@ -501,6 +505,9 @@ pub fn get_email(
     })?;
     for row in rows {
         let (folder_id, account_id, path, r, location_flags) = row?;
+        if visible.is_some_and(|v| !v.contains(&account_id)) {
+            continue;
+        }
         let parsed: Vec<String> = serde_json::from_str(&location_flags)
             .map_err(|e| Error::Invalid(format!("flags: {e}")))?;
         flags.extend(parsed);
@@ -510,6 +517,9 @@ pub fn get_email(
             path,
             role: role(r)?,
         });
+    }
+    if visible.is_some() && folders.is_empty() {
+        return Ok(None);
     }
     let full = match (raw, clean, body) {
         (true, _, body) => body.unwrap_or_default(),
@@ -691,12 +701,32 @@ const MESSAGE_COUNTS_SQL: &str =
     "SELECT (SELECT COUNT(*) FROM messages WHERE (clean_text IS NOT NULL) = 1),
             (SELECT COUNT(*) FROM messages WHERE (clean_text IS NOT NULL) = 0)";
 
-pub fn index_status(c: &Connection) -> Result<IndexStatus> {
-    let (indexed, unindexed): (u32, u32) =
-        c.query_row(MESSAGE_COUNTS_SQL, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+/// The same counts over the mails with a location in one of the accounts of the JSON array
+/// `?1`.
+const VISIBLE_MESSAGE_COUNTS_SQL: &str = "SELECT COALESCE(SUM(m.clean_text IS NOT NULL), 0),
+            COALESCE(SUM(m.clean_text IS NULL), 0)
+     FROM messages m
+     WHERE EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+                   WHERE l.message_id = m.id
+                     AND f.account_id IN (SELECT value FROM json_each(?1)))";
+
+/// Index progress; `visible`: counted over the mails (and their attachments and queue entries)
+/// in these accounts only. `None` counts everything.
+pub fn index_status(c: &Connection, visible: Option<&[i64]>) -> Result<IndexStatus> {
+    let visible = visible_json(visible)?;
+    let (indexed, unindexed): (u32, u32) = match &visible {
+        None => c.query_row(MESSAGE_COUNTS_SQL, [], |r| Ok((r.get(0)?, r.get(1)?)))?,
+        Some(v) => c.query_row(VISIBLE_MESSAGE_COUNTS_SQL, [v], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?,
+    };
     let messages = indexed + unindexed;
-    let (pending_index, failed_index) = queue::count(c, STAGE_INDEX)?;
-    let (pending_embed, failed_embed) = queue::count(c, STAGE_EMBED)?;
+    let count = |stage| match &visible {
+        None => queue::count(c, stage),
+        Some(v) => queue::count_in(c, stage, v),
+    };
+    let (pending_index, failed_index) = count(STAGE_INDEX)?;
+    let (pending_embed, failed_embed) = count(STAGE_EMBED)?;
     Ok(IndexStatus {
         messages,
         indexed,
@@ -704,7 +734,10 @@ pub fn index_status(c: &Connection) -> Result<IndexStatus> {
         failed_index,
         pending_embed,
         failed_embed,
-        attachments: attachments::counts_total(c)?,
+        attachments: match &visible {
+            None => attachments::counts_total(c)?,
+            Some(v) => attachments::counts_in(c, v)?,
+        },
     })
 }
 
@@ -776,7 +809,7 @@ mod tests {
 
         fn email(&self, id: i64, raw: bool, offset: usize, max: usize) -> EmailDetail {
             self.db
-                .read(|c| get_email(c, id, raw, offset, max))
+                .read(|c| get_email(c, id, raw, offset, max, None))
                 .unwrap()
                 .unwrap()
         }
@@ -1899,7 +1932,7 @@ mod tests {
         let fx = fx();
         assert!(fx
             .db
-            .read(|c| get_email(c, 999, false, 0, 100))
+            .read(|c| get_email(c, 999, false, 0, 100, None))
             .unwrap()
             .is_none());
         assert!(fx.db.read(|c| get_thread(c, 999, None)).unwrap().is_none());
@@ -2121,7 +2154,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            fx.db.read(index_status).unwrap(),
+            fx.db.read(|c| index_status(c, None)).unwrap(),
             IndexStatus {
                 messages: 5,
                 indexed: 2,
@@ -2223,7 +2256,7 @@ mod tests {
         let d = fx.email(m, false, 0, 100);
         assert_eq!(d.attachments.len(), 1);
         assert!(d.attachments[0].inline);
-        let s = fx.db.read(index_status).unwrap();
+        let s = fx.db.read(|c| index_status(c, None)).unwrap();
         assert_eq!(s.attachments, AttachmentCounts::default());
     }
 
@@ -2232,7 +2265,7 @@ mod tests {
         let fx = fx();
         let m = fx.add("w", 200, fx.inbox, 1);
         add_attachments(&fx, m);
-        let s = fx.db.read(index_status).unwrap();
+        let s = fx.db.read(|c| index_status(c, None)).unwrap();
         assert_eq!(
             s.attachments,
             AttachmentCounts {
@@ -2252,6 +2285,62 @@ mod tests {
                 )?)
             })
             .unwrap()
+    }
+
+    #[test]
+    fn index_status_counts_only_visible_accounts() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        let a1 = fx.add("a1", 10, fx.inbox, 1);
+        fx.add("a2", 20, fx.inbox, 2);
+        let b1 = fx.add("b1", 30, fx.inbox2, 1);
+        fx.db
+            .write(|c| {
+                messages::set_clean(c, b1, "x", None)?;
+                queue::enqueue(c, "message", a1, STAGE_INDEX)?;
+                queue::enqueue(c, "message", b1, STAGE_EMBED)
+            })
+            .unwrap();
+        let status = |v: Option<&[i64]>| fx.db.read(|c| index_status(c, v)).unwrap();
+        let a = status(Some(&[fx.acc]));
+        assert_eq!(
+            (a.messages, a.indexed, a.pending_index, a.pending_embed),
+            (2, 0, 1, 0)
+        );
+        let other = status(Some(&[b]));
+        assert_eq!(
+            (
+                other.messages,
+                other.indexed,
+                other.pending_index,
+                other.pending_embed
+            ),
+            (1, 1, 0, 1)
+        );
+        let none = status(Some(&[]));
+        assert_eq!((none.messages, none.pending_index), (0, 0));
+        let all = status(None);
+        assert_eq!((all.messages, all.indexed), (3, 1));
+    }
+
+    #[test]
+    fn get_email_shows_only_visible_locations() {
+        let fx = fx();
+        let b = account_of(&fx, fx.inbox2);
+        let id = fx.add("m", 10, fx.inbox, 1);
+        fx.db
+            .write(|c| messages::upsert_location(c, id, fx.inbox2, 7, &["\\Flagged".into()], &[]))
+            .unwrap();
+        let get = |v: Option<&[i64]>| fx.db.read(|c| get_email(c, id, false, 0, 100, v)).unwrap();
+        let all = get(None).unwrap();
+        assert_eq!(all.folders.len(), 2);
+        assert_eq!(all.flags, vec!["\\Flagged".to_string()]);
+        let mine = get(Some(&[fx.acc])).unwrap();
+        let folders: Vec<i64> = mine.folders.iter().map(|f| f.folder_id).collect();
+        assert_eq!(folders, vec![fx.inbox]);
+        assert!(mine.flags.is_empty(), "{:?}", mine.flags);
+        assert_eq!(get(Some(&[b])).unwrap().folders.len(), 1);
+        assert!(get(Some(&[])).is_none());
     }
 
     #[test]
