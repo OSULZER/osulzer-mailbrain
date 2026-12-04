@@ -1,7 +1,7 @@
 // Stands in for '@tauri-apps/api/core' in the demo build (see vite.config.ts): every command the
 // shown views call answers with invented data from demo-data.ts.
 import type {
-  AgentAccess, AttachmentSettings, AutostartStatus, CreatedClient, InstructionsSettings, LanguageInfo, LlmSettings,
+  AccessLevel, AccountAccess, AgentAccess, AttachmentSettings, AutostartStatus, CreatedClient, InstructionsSettings, LanguageInfo, LlmSettings,
   McpClient, UpdateStatus,
 } from '../../../../ui/src/api';
 import {
@@ -11,7 +11,11 @@ import {
 type Args = Record<string, unknown> | undefined;
 
 /** The clients so far; "Add agent" in the agents shot appends one. */
-const demoState: { clients: McpClient[] } = { clients: [CLAUDE_CODE] };
+const demoState: { clients: McpClient[]; access: Map<number, Map<number, AccessLevel>> } = {
+  clients: [CLAUDE_CODE],
+  // Level of each client per mailbox (client id -> account id -> level); a missing entry is 0.
+  access: new Map([[CLAUDE_CODE.id, new Map<number, AccessLevel>([[1, 2], [2, 1]])]]),
+};
 
 const LANGUAGE: LanguageInfo = { setting: 'en', effective: 'en', system: 'en' };
 
@@ -60,6 +64,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
       created_at: CREATED_AT, last_used_at: null, revoked_at: null,
     };
     demoState.clients = [...demoState.clients, client];
+    const grants = (args?.access ?? []) as Array<{ accountId: number; level: AccessLevel }>;
+    demoState.access.set(client.id, new Map(grants.map((g) => [g.accountId, g.level])));
     return { client, token: DEMO_TOKEN };
   },
   get_update_status: () => (flags.get('update') === '1' ? { ...UPDATE, available: '0.2.0', notes: 'Demo notes' } : UPDATE),
@@ -69,6 +75,10 @@ const handlers: Record<string, (args: Args) => unknown> = {
   get_build_info: () => ({ dev: flags.get('dev') === '1', release_identity: true }),
   get_autostart: () => AUTOSTART,
   set_autostart: () => AUTOSTART,
+  get_client_access: (args): AccountAccess[] => {
+    const own = demoState.access.get(Number(args?.clientId));
+    return ACCOUNTS.map((a) => ({ account_id: a.account_id, address: a.address, level: own?.get(a.account_id) ?? 0 }));
+  },
   get_account_access: (): AgentAccess[] => [
     { client_id: 1, name: 'Claude Desktop', level: 2 },
     { client_id: 2, name: 'Cursor', level: 1 },

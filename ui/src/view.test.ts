@@ -63,6 +63,7 @@ beforeEach(() => {
   vi.mocked(api.getIndexStatus).mockResolvedValue(overview);
   vi.mocked(api.listActivity).mockResolvedValue([]);
   vi.mocked(api.listMcpClients).mockResolvedValue([]);
+  vi.mocked(api.getStatus).mockResolvedValue([]);
   vi.mocked(api.onActivity).mockResolvedValue(() => {});
   vi.mocked(api.getActivityUnseen).mockResolvedValue(0);
   vi.mocked(api.onIndex).mockImplementation(async (cb) => {

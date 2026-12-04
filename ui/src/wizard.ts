@@ -72,6 +72,8 @@ export function mountWizard(root: HTMLElement, onDone: () => void): () => void {
   let finished = false;
   let disposed = false;
   let stepDispose: (() => void) | null = null;
+  /** The mailbox added on the sign-in step; the agent step preselects it. */
+  let connected: AccountStatus | null = null;
 
   function finish(): void {
     if (finished || disposed) return;
@@ -133,7 +135,10 @@ export function mountWizard(root: HTMLElement, onDone: () => void): () => void {
             adding = false;
             next.textContent = t('wizard.next');
             if (disposed) return;
-            if (account) go('index');
+            if (account) {
+              connected = account;
+              go('index');
+            }
             else update();
           });
         };
@@ -150,7 +155,7 @@ export function mountWizard(root: HTMLElement, onDone: () => void): () => void {
         break;
       }
       case 'agent': {
-        const agent = createAgentStep(finish);
+        const agent = createAgentStep(finish, connected);
         const heading = el('span', 'wizard-optional', t('wizard.agent_optional'));
         title.append(t('wizard.agent_title'), ' ', heading);
         stepDispose = agent.dispose;

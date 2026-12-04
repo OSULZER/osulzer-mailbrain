@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { IndexOverview, McpClient } from './api';
+import type { AccountAccess, AccountStatus, IndexOverview, McpClient } from './api';
 import { setLanguage } from './i18n';
 
 vi.mock('./api', async (importOriginal) => {
@@ -12,6 +12,9 @@ vi.mock('./api', async (importOriginal) => {
       listMcpClients: vi.fn(),
       createMcpClient: vi.fn(),
       revokeMcpClient: vi.fn(),
+      getStatus: vi.fn(),
+      getClientAccess: vi.fn(),
+      setAccess: vi.fn(),
     },
   };
 });
@@ -45,10 +48,17 @@ const client = (id: number, over: Partial<McpClient> = {}): McpClient => ({
 
 const TOKEN = 'mb_secret_token_123';
 
+const mailbox = (id: number, address: string) => ({ account_id: id, address }) as AccountStatus;
+const BOXES = [mailbox(1, 'office@musterfirma.example.com'), mailbox(2, 'anna@example.org')];
+const grant = (id: number, address: string, level: 0 | 1 | 2 | 3): AccountAccess => ({ account_id: id, address, level });
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.getIndexStatus).mockResolvedValue(overview());
   vi.mocked(api.listMcpClients).mockResolvedValue([]);
+  vi.mocked(api.getStatus).mockResolvedValue([]);
+  vi.mocked(api.getClientAccess).mockResolvedValue([]);
+  vi.mocked(api.setAccess).mockResolvedValue(undefined);
 });
 afterEach(() => {
   setLanguage('de');
@@ -106,7 +116,7 @@ test('lists clients with state and hides revoke for revoked ones', async () => {
 test('creating an agent shows the token once with note and snippets containing it', async () => {
   const { root } = await open();
   await create(root);
-  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code');
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', []);
   expect(root.textContent).toContain('Dieser Schlüssel wird nur jetzt angezeigt.');
   expect(root.querySelector('.token')!.textContent).toBe(TOKEN);
   const snippets = [...root.querySelectorAll('pre')].map((p) => p.textContent);
@@ -208,7 +218,7 @@ test('an empty name shows the backend error', async () => {
   vi.mocked(api.createMcpClient).mockRejectedValue('Bitte einen Namen eingeben.');
   root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await settle();
-  expect(api.createMcpClient).toHaveBeenCalledWith('');
+  expect(api.createMcpClient).toHaveBeenCalledWith('', []);
   expect(alerts(root)).toBe('Bitte einen Namen eingeben.');
   expect(root.querySelector('.token')).toBeNull();
 });
@@ -316,4 +326,81 @@ test('a dev server on another port is passed to the stdio bridge in the command 
   expect(claudeCodeCommand(release, TOKEN, path)).not.toContain('MAILBRAIN_URL');
   expect(JSON.parse(stdioConfig(TOKEN, path, release)).mcpServers.mailbrain.env).toEqual({ MAILBRAIN_TOKEN: TOKEN });
   expect(claudeCodeCommand(null, TOKEN, path)).not.toContain('MAILBRAIN_URL');
+});
+
+const formSelects = (root: HTMLElement) => [...root.querySelectorAll<HTMLSelectElement>('form.add-agent select')];
+const pick = (select: HTMLSelectElement, level: string) => {
+  select.value = level;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+test('add_form_lists_mailboxes_at_no_access', async () => {
+  vi.mocked(api.getStatus).mockResolvedValue(BOXES);
+  const { root } = await open();
+  const rows = [...root.querySelectorAll('form.add-agent .access-row')];
+  expect(rows.map((r) => r.querySelector('.access-name')!.textContent)).toEqual([
+    'office@musterfirma.example.com', 'anna@example.org',
+  ]);
+  expect(formSelects(root).map((s) => s.value)).toEqual(['0', '0']);
+  expect(formSelects(root).map((s) => s.getAttribute('aria-label'))).toEqual([
+    'office@musterfirma.example.com', 'anna@example.org',
+  ]);
+});
+
+test('add_sends_only_granted_rows', async () => {
+  vi.mocked(api.getStatus).mockResolvedValue(BOXES);
+  const { root } = await open();
+  pick(formSelects(root)[1]!, '2');
+  await create(root);
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', [{ accountId: 2, level: 2 }]);
+  expect(root.textContent).not.toContain('sieht noch kein Postfach');
+  expect(root.querySelector('.token')!.textContent).toBe(TOKEN);
+});
+
+test('all_zero_shows_the_no_mailbox_note', async () => {
+  vi.mocked(api.getStatus).mockResolvedValue(BOXES);
+  const { root } = await open();
+  await create(root);
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', []);
+  expect(root.textContent).toContain('sieht noch kein Postfach');
+  expect(root.querySelector('.token')!.textContent).toBe(TOKEN);
+});
+
+test('without any mailbox the form has no rows and the agent is still created with the note', async () => {
+  const { root } = await open();
+  expect(formSelects(root)).toEqual([]);
+  await create(root);
+  expect(api.createMcpClient).toHaveBeenCalledWith('Claude Code', []);
+  expect(root.textContent).toContain('sieht noch kein Postfach');
+});
+
+test('agent_row_edits_its_grants', async () => {
+  vi.mocked(api.listMcpClients).mockResolvedValue([client(7, { name: 'Cursor' }), client(8, { revoked_at: 1_700_000_200 })]);
+  vi.mocked(api.getClientAccess).mockResolvedValue([
+    grant(1, 'office@musterfirma.example.com', 1), grant(2, 'anna@example.org', 0),
+  ]);
+  const { root } = await open();
+  expect(api.getClientAccess).toHaveBeenCalledTimes(1);
+  expect(api.getClientAccess).toHaveBeenCalledWith(7);
+  const selects = [...root.querySelectorAll<HTMLSelectElement>('li.client select')];
+  expect(selects.map((s) => s.value)).toEqual(['1', '0']);
+  expect(selects[1]!.getAttribute('aria-label')).toBe('anna@example.org');
+  pick(selects[1]!, '3');
+  await settle();
+  expect(api.setAccess).toHaveBeenCalledWith(7, 2, 3);
+  expect(selects[1]!.value).toBe('3');
+  expect(selects[1]!.disabled).toBe(false);
+});
+
+test('a failed grant change puts the old level back and shows the error', async () => {
+  vi.mocked(api.listMcpClients).mockResolvedValue([client(7)]);
+  vi.mocked(api.getClientAccess).mockResolvedValue([grant(1, 'office@musterfirma.example.com', 2)]);
+  vi.mocked(api.setAccess).mockRejectedValue(new Error('boom'));
+  const { root } = await open();
+  const select = root.querySelector<HTMLSelectElement>('li.client select')!;
+  pick(select, '0');
+  await settle();
+  expect(select.value).toBe('2');
+  expect(select.disabled).toBe(false);
+  expect(alerts(root)).toContain('Unerwarteter Fehler');
 });
