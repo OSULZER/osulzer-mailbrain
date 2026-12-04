@@ -1,7 +1,7 @@
 // Stands in for '@tauri-apps/api/core' in the demo build (see vite.config.ts): every command the
 // shown views call answers with invented data from demo-data.ts.
 import type {
-  AttachmentSettings, AutostartStatus, CreatedClient, InstructionsSettings, LanguageInfo, LlmSettings,
+  AgentAccess, AttachmentSettings, AutostartStatus, CreatedClient, InstructionsSettings, LanguageInfo, LlmSettings,
   McpClient, UpdateStatus,
 } from '../../../../ui/src/api';
 import {
@@ -69,6 +69,10 @@ const handlers: Record<string, (args: Args) => unknown> = {
   get_build_info: () => ({ dev: flags.get('dev') === '1', release_identity: true }),
   get_autostart: () => AUTOSTART,
   set_autostart: () => AUTOSTART,
+  get_account_access: (): AgentAccess[] => [
+    { client_id: 1, name: 'Claude Desktop', level: 2 },
+    { client_id: 2, name: 'Cursor', level: 1 },
+  ],
   get_account_settings: (args) => accountSettings(Number(args?.accountId)),
   get_style_settings: () => STYLE,
   set_style_generator: () => STYLE,

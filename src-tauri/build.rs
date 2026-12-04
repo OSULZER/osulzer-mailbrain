@@ -20,7 +20,6 @@ fn main() {
             "set_access",
             "revoke_mcp_client",
             "get_account_settings",
-            "set_permission_level",
             "save_smtp",
             "set_display_name",
             "create_signature",

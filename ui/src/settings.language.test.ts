@@ -7,7 +7,7 @@ vi.mock('./api', async (importOriginal) => {
   return {
     ...real,
     api: {
-      getStatus: m(), getLanguage: m(), setUiLanguage: m(), getAccountSettings: m(), setMailLanguage: m(),
+      getStatus: m(), getLanguage: m(), setUiLanguage: m(), getAccountSettings: m(), getAccountAccess: m(), setMailLanguage: m(),
       getAttachmentSettings: m(), getInstructionsSettings: m(), getLlmSettings: m(),
       getIndexStatus: m(), onIndex: m(), onActivity: m(), getActivityUnseen: m(), markActivitySeen: m(),
     },
@@ -32,7 +32,7 @@ const A = acc(7, 'anna@b.at');
 const B = acc(8, 'bea@c.at');
 
 const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
-  permission_level: 1, display_name: null, smtp: null, signatures: [], allowed_recipients: [],
+  display_name: null, smtp: null, signatures: [], allowed_recipients: [],
   folder_roles: [], folders: [], instructions: null, processed_keyword: false, mail_language: null, ...over,
 });
 const info = (over: Partial<LanguageInfo>): LanguageInfo => ({ setting: 'system', effective: 'de', system: 'en', ...over });
@@ -44,6 +44,7 @@ beforeEach(() => {
   document.body.replaceChildren();
   vi.mocked(api.getStatus).mockResolvedValue([A, B]);
   vi.mocked(api.getAccountSettings).mockResolvedValue(base());
+  vi.mocked(api.getAccountAccess).mockResolvedValue([]);
   vi.mocked(api.getLanguage).mockResolvedValue(info({}));
   vi.mocked(api.getIndexStatus).mockResolvedValue({ mcp_url: null, mcp_error: null } as never);
   vi.mocked(api.onIndex).mockResolvedValue(() => {});

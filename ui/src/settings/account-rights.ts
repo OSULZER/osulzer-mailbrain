@@ -1,12 +1,10 @@
-import { api, type AccountSettings } from '../api';
+import { api, errorText, type AccountSettings, type AgentAccess } from '../api';
+import { createLevelSelect } from '../access-select';
 import { button, el } from '../dom';
 import { t } from '../i18n';
+import { latestAnswer } from '../latest';
 import type { AccountContext, SectionBuilder } from './account-context';
 import { field, section, submitButton, textInput } from './controls';
-
-type Level = 1 | 2 | 3;
-
-const LEVELS: Level[] = [1, 2, 3];
 
 /** Public mail providers: a domain entry for one of them would allow mails to anyone. */
 const FREE_MAIL_DOMAINS = new Set([
@@ -32,78 +30,73 @@ function recipientConfirmTexts(entry: string): { question: string; warning: stri
   };
 }
 
-/** The page „Rechte & Empfänger“: permission level and allowed recipients. */
+/** The page „Rechte & Empfänger“: the level of each agent on this mailbox and the allowed recipients. */
 export function createRightsSections(ctx: AccountContext): { level: SectionBuilder; recipients: SectionBuilder } {
   const { accountId, run, render: renderSection, sectionError, setSectionError } = ctx;
-  let pendingLevel: Level | null = null;
+  /** The agents with their level on this mailbox; `null` until loaded. */
+  let agents: AgentAccess[] | null = null;
+  const loads = latestAnswer();
   /** The recipient entry (as submitted) waiting for its confirmation; `null` when none. */
   let pendingRecipient: string | null = null;
 
-  /** A confirmation for a level that is not higher than the saved one is obsolete. */
-  function dropStaleConfirm(): void {
-    const settings = ctx.settings();
-    if (pendingLevel !== null && settings && pendingLevel <= settings.permission_level) pendingLevel = null;
+  /** Loads the agent list once; a failure shows in the section and the next build tries again. */
+  function loadAgents(): void {
+    const mine = loads.start();
+    api.getAccountAccess(accountId).then(
+      (list) => {
+        if (ctx.isDisposed() || !loads.accept(mine)) return;
+        agents = list;
+        renderSection('level');
+      },
+      (e) => {
+        if (ctx.isDisposed() || !loads.isNewest(mine)) return;
+        setSectionError('level', errorText(e));
+      },
+    );
   }
 
-  function levelSection(s: AccountSettings): HTMLElement {
+  function agentRow(a: AgentAccess): HTMLElement {
+    const row = el('label', 'access-row');
+    row.append(el('span', 'access-name', a.name));
+    const select = createLevelSelect(a.level, (level) => {
+      const previous = a.level;
+      select.disabled = true;
+      void run(async () => {
+        try {
+          await api.setAccess(a.client_id, accountId, level);
+        } catch (e) {
+          select.value = String(previous);
+          throw e;
+        } finally {
+          select.disabled = false;
+        }
+        a.level = level;
+        // `run` wants settings back; nothing in them changed.
+        return ctx.settings() as AccountSettings;
+      }, 'level');
+    });
+    select.id = `set-access-${a.client_id}`;
+    row.append(select);
+    return row;
+  }
+
+  function levelSection(): HTMLElement {
     const sec = section(t('rights.title'), 'set-level-title');
     const err = sectionError('level');
-    const group = el('div', 'radio-group');
-    group.setAttribute('role', 'radiogroup');
-    group.setAttribute('aria-labelledby', 'set-level-title');
-    for (const level of LEVELS) {
-      const row = el('label', 'radio');
-      const radio = el('input');
-      radio.type = 'radio';
-      radio.name = 'permission-level';
-      radio.value = String(level);
-      radio.id = `set-level-${level}`;
-      // While a confirmation is open the radio still shows the old level.
-      radio.checked = level === s.permission_level;
-      radio.addEventListener('change', () => {
-        if (!radio.checked) return;
-        setSectionError('level', null);
-        if (level > s.permission_level) {
-          pendingLevel = level;
-          renderSection('level');
-        } else {
-          pendingLevel = null;
-          void run(() => api.setPermissionLevel(accountId, level), 'level', { after: dropStaleConfirm });
-        }
-      });
-      row.append(radio, el('span', undefined, `${level} – ${t(`rights.level_${level}`)}`));
-      group.append(row);
-    }
-    sec.append(group);
-
-    if (pendingLevel !== null) {
-      const target = pendingLevel;
-      const text = t(`rights.confirm_${target}`);
-      const box = el('div', 'confirm');
-      box.setAttribute('role', 'group');
-      box.setAttribute('aria-label', t('rights.raise_label'));
-      const yes = button(t('rights.raise'), 'primary');
-      const no = button(t('common.cancel'));
-      yes.addEventListener('click', () => {
-        yes.disabled = true;
-        void run(() => api.setPermissionLevel(accountId, target), 'level', {
-          // Only this confirmation: a newer one the user opened meanwhile stays.
-          after: () => {
-            if (pendingLevel === target) pendingLevel = null;
-            dropStaleConfirm();
-          },
-        }).then((ok) => {
-          if (!ok) yes.disabled = false;
-        });
-      });
-      no.addEventListener('click', () => {
-        pendingLevel = null;
-        renderSection('level');
-      });
-      const actions = el('div', 'actions');
-      actions.append(yes, no);
-      box.append(el('p', undefined, t('rights.raise_question', { text })), actions);
-      sec.append(box);
+    if (agents === null) {
+      loadAgents();
+    } else if (agents.length === 0) {
+      const hint = el('div', 'access-empty');
+      hint.append(el('p', 'muted', t('rights.no_agents')));
+      const go = button(t('rights.to_agents'));
+      go.addEventListener('click', () => document.getElementById('nav-agents')?.click());
+      hint.append(go);
+      sec.append(hint);
+    } else {
+      sec.append(el('p', 'muted', t('rights.agents_hint')));
+      const list = el('div', 'access-list');
+      for (const a of agents) list.append(agentRow(a));
+      sec.append(list);
     }
     sec.append(err);
     return sec;

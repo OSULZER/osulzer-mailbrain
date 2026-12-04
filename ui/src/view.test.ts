@@ -157,7 +157,7 @@ const second: AccountStatus = { ...account, account_id: 2, address: 'z@y.at' };
 
 function prepareSettings() {
   vi.mocked(api.getAccountSettings).mockResolvedValue({
-    permission_level: 1, display_name: null, smtp: null, signatures: [], allowed_recipients: [],
+    display_name: null, smtp: null, signatures: [], allowed_recipients: [],
     folder_roles: [], folders: [], instructions: null, processed_keyword: false, mail_language: null,
   });
   vi.mocked(api.getAttachmentSettings).mockResolvedValue({

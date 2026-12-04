@@ -133,7 +133,6 @@ export interface LanguageInfo {
 
 /** Mirrors `AccountSettings` (src-tauri/src/commands_settings/mod.rs). */
 export interface AccountSettings {
-  permission_level: 1 | 2 | 3;
   display_name: string | null;
   smtp: SmtpSettings | null;
   signatures: Signature[];
@@ -404,8 +403,6 @@ export const api = {
   setAutostart: (on: boolean) => invoke<AutostartStatus>('set_autostart', { on }),
   getAccountSettings: (id: number) =>
     invoke<AccountSettings>('get_account_settings', { accountId: id }),
-  setPermissionLevel: (id: number, level: number) =>
-    invoke<AccountSettings>('set_permission_level', { accountId: id, level }),
   saveSmtp: (id: number, host: string, port: number, security: SmtpSecurity, test: boolean) =>
     invoke<AccountSettings>('save_smtp', { accountId: id, host, port, security, test }),
   setDisplayName: (id: number, name: string | null) =>

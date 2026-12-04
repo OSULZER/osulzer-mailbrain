@@ -8,7 +8,7 @@ vi.mock('./api', async (importOriginal) => {
     ...real,
     api: {
       ...real.api,
-      getStatus: m(), getAccountSettings: m(), setPermissionLevel: m(), saveSmtp: m(),
+      getStatus: m(), getAccountSettings: m(), getAccountAccess: m(), saveSmtp: m(),
       setDisplayName: m(), createSignature: m(), updateSignature: m(), deleteSignature: m(),
       setDefaultSignature: m(), addAllowedRecipient: m(), removeAllowedRecipient: m(),
       setFolderRole: m(), listSignatureCandidates: m(), importSignature: m(),
@@ -26,7 +26,6 @@ const { mountAccountSettings } = await import('./settings/account');
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
-  permission_level: 1,
   display_name: null,
   smtp: { host: 'smtp.b.at', port: 465, security: 'tls' },
   signatures: [],
@@ -65,6 +64,7 @@ beforeEach(() => {
   vi.mocked(api.getStatus).mockResolvedValue([{ account_id: 7, address: 'a@b.at', sync_state: 'idle' } as AccountStatus]);
   vi.mocked(api.getAttachmentSettings).mockResolvedValue(att());
   vi.mocked(api.getInstructionsSettings).mockResolvedValue({ general: null });
+  vi.mocked(api.getAccountAccess).mockResolvedValue([]);
 });
 
 async function open(s: AccountSettings = base(), address = 'a@b.at') {
@@ -106,27 +106,14 @@ const byLabel = <T extends HTMLElement>(root: HTMLElement, text: string): T => {
 const alerts = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>('.error[role="alert"]')].filter((e) => !e.hidden).map((e) => e.textContent);
 
-const radio = (root: HTMLElement, level: number) =>
-  root.querySelector<HTMLInputElement>(`input[name="permission-level"][value="${level}"]`)!;
-
-function choose(root: HTMLElement, level: number) {
-  const r = radio(root, level);
-  r.checked = true;
-  r.dispatchEvent(new Event('change', { bubbles: true }));
-}
-
 test('loads the settings of the account and shows all sections', async () => {
   const { root } = await open();
   expect(api.getAccountSettings).toHaveBeenCalledWith(7);
   const titles = [...root.querySelectorAll('h2')].map((h) => h.textContent);
   expect(titles).toEqual([
-    'Rechte-Stufe', 'Absender', 'Postausgang (SMTP)', 'Ordner', 'Signaturen',
+    'Rechte der Agents', 'Absender', 'Postausgang (SMTP)', 'Ordner', 'Signaturen',
     'Erlaubte Empfänger', 'Anweisungen', 'Bearbeitet-Markierung',
   ]);
-  expect(radio(root, 1).checked).toBe(true);
-  expect(root.textContent).toContain('Nur lesen');
-  expect(root.textContent).toContain('Entwürfe anlegen');
-  expect(root.textContent).toContain('Voll: senden, verschieben, markieren, Papierkorb');
 });
 
 test('load errors go into the alert element', async () => {
@@ -135,52 +122,6 @@ test('load errors go into the alert element', async () => {
   mountAccountSettings(root, { id: 7, address: 'a@b.at' });
   await settle();
   expect(alerts(root)).toEqual(['Datenbankfehler.']);
-});
-
-test('raising the level needs the confirmation; the radio keeps the old level meanwhile', async () => {
-  const { root } = await open();
-  choose(root, 3);
-  expect(api.setPermissionLevel).not.toHaveBeenCalled();
-  expect(radio(root, 1).checked).toBe(true);
-  expect(radio(root, 3).checked).toBe(false);
-  expect(root.textContent).toContain('Agents dürfen dann');
-  expect(root.textContent).toContain('Wirklich erhöhen?');
-
-  vi.mocked(api.setPermissionLevel).mockResolvedValue(base({ permission_level: 3 }));
-  btn(root, 'Erhöhen').click();
-  await settle();
-  expect(api.setPermissionLevel).toHaveBeenCalledWith(7, 3);
-  expect(radio(root, 3).checked).toBe(true);
-  expect(root.textContent).not.toContain('Wirklich erhöhen?');
-});
-
-test('Abbrechen restores the old level without a call', async () => {
-  const { root } = await open();
-  choose(root, 2);
-  btn(root, 'Abbrechen').click();
-  expect(api.setPermissionLevel).not.toHaveBeenCalled();
-  expect(radio(root, 1).checked).toBe(true);
-  expect(root.textContent).not.toContain('Wirklich erhöhen?');
-});
-
-test('lowering the level applies at once', async () => {
-  const { root } = await open(base({ permission_level: 3 }));
-  vi.mocked(api.setPermissionLevel).mockResolvedValue(base({ permission_level: 1 }));
-  choose(root, 1);
-  await settle();
-  expect(api.setPermissionLevel).toHaveBeenCalledWith(7, 1);
-  expect(radio(root, 1).checked).toBe(true);
-  expect(root.textContent).not.toContain('Wirklich erhöhen?');
-});
-
-test('a failing level change shows the error and keeps the confirmation usable', async () => {
-  const { root } = await open();
-  choose(root, 2);
-  vi.mocked(api.setPermissionLevel).mockRejectedValue('Kein Zugriff.');
-  btn(root, 'Erhöhen').click();
-  await settle();
-  expect(alerts(root)).toEqual(['Kein Zugriff.']);
-  expect(btn(root, 'Erhöhen').disabled).toBe(false);
 });
 
 test('display name is saved; empty becomes null; errors show', async () => {
@@ -738,15 +679,6 @@ test('an older success of a section leaves the error of its newer failed call vi
   expect(alerts(rcptSection(root))).toEqual(['Ungültige Adresse.']);
 });
 
-test('a level change keeps the focus on the radio', async () => {
-  const { root } = await open(base({ permission_level: 3 }));
-  radio(root, 1).focus();
-  vi.mocked(api.setPermissionLevel).mockResolvedValue(base({ permission_level: 1 }));
-  choose(root, 1);
-  await settle();
-  expect(document.activeElement).toBe(radio(root, 1));
-});
-
 test('a half-typed recipient survives Als Standard on a signature', async () => {
   const { root } = await open(base({ signatures: [sig(1, 'A', { is_default: true }), sig(2, 'B')] }));
   byLabel<HTMLInputElement>(root, 'Adresse oder Domain').value = 'halb@';
@@ -768,33 +700,6 @@ test('an open signature form keeps its draft when another signature becomes defa
   btn(root, 'Signatur B als Standard').click();
   await settle();
   expect(byLabel<HTMLInputElement>(root, 'Name').value).toBe('Neu halb');
-});
-
-test('Abbrechen during an in-flight raise still ends on the saved level', async () => {
-  const { root } = await open();
-  choose(root, 2);
-  let done!: (s: AccountSettings) => void;
-  vi.mocked(api.setPermissionLevel).mockImplementation(() => new Promise((r) => { done = r; }));
-  btn(root, 'Erhöhen').click();
-  btn(root, 'Abbrechen').click();
-  done(base({ permission_level: 2 }));
-  await settle();
-  expect(radio(root, 2).checked).toBe(true);
-  expect(root.textContent).not.toContain('Wirklich erhöhen?');
-});
-
-test('an older raise does not clear a newer confirmation', async () => {
-  const { root } = await open();
-  choose(root, 2);
-  let done!: (s: AccountSettings) => void;
-  vi.mocked(api.setPermissionLevel).mockImplementation(() => new Promise((r) => { done = r; }));
-  btn(root, 'Erhöhen').click();
-  choose(root, 3);
-  done(base({ permission_level: 2 }));
-  await settle();
-  expect(radio(root, 2).checked).toBe(true);
-  expect(root.textContent).toContain('Wirklich erhöhen?');
-  expect(root.textContent).toContain('Mails senden');
 });
 
 const options = (select: HTMLSelectElement) => [...select.options].map((o) => [o.value, o.textContent]);

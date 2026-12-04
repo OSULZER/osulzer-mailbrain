@@ -1,4 +1,4 @@
-//! Permission level, sender name, the processed keyword and "mark everything processed".
+//! Sender name, the processed keyword and "mark everything processed".
 
 use mailbrain_core::db::accounts;
 use mailbrain_core::db::activity;
@@ -15,20 +15,6 @@ use crate::commands::{blocking_msg, user_error};
 use crate::events;
 
 const DISPLAY_NAME_MAX: usize = 100;
-
-fn apply_permission_level(
-    db: &Db,
-    account_id: i64,
-    level: i64,
-) -> Result<AccountSettings, UiMessage> {
-    let level = u8::try_from(level)
-        .ok()
-        .filter(|l| (1..=3).contains(l))
-        .ok_or_else(|| UiMessage::new(Code::Level))?;
-    db.write(|tx| accounts::set_permission_level(tx, account_id, level))
-        .map_err(|e| user_error(&e))?;
-    account_settings(db, account_id)
-}
 
 /// Trimmed; empty clears the name. Control characters would break the From header.
 fn apply_display_name(
@@ -98,19 +84,6 @@ fn mark_all_processed_body(db: &Db, account_id: i64, now: i64) -> Result<u32, Ui
 }
 
 #[tauri::command]
-pub async fn set_permission_level(
-    account_id: i64,
-    level: i64,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<AccountSettings, UiMessage> {
-    let db = state.db.clone();
-    let settings = blocking_msg(move || apply_permission_level(&db, account_id, level)).await?;
-    events::emit_status(&app, &state.db).await;
-    Ok(settings)
-}
-
-#[tauri::command]
 pub async fn set_display_name(
     account_id: i64,
     name: Option<String>,
@@ -161,27 +134,6 @@ mod tests {
 
     use super::super::test_support::*;
     use super::*;
-
-    #[test]
-    fn permission_level_bounds_and_coded_error() {
-        let (db, id) = setup();
-        for level in [3, 2, 1] {
-            let s = apply_permission_level(&db, id, level).unwrap();
-            assert_eq!(s.permission_level, level as u8);
-        }
-        for bad in [0, 4, -1, 256] {
-            assert_eq!(
-                apply_permission_level(&db, id, bad).unwrap_err(),
-                UiMessage::new(Code::Level),
-                "{bad}"
-            );
-        }
-        assert_eq!(account_settings(&db, id).unwrap().permission_level, 1);
-        assert_eq!(
-            apply_permission_level(&db, 999, 2).unwrap_err(),
-            UiMessage::new(Code::NotFound)
-        );
-    }
 
     #[test]
     fn display_name_is_trimmed_checked_and_clearable() {

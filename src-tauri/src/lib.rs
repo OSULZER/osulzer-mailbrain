@@ -449,7 +449,6 @@ pub fn run() {
             commands::settings_commands::get_account_settings,
             commands::settings_commands::language::get_language,
             commands::settings_commands::language::set_ui_language,
-            commands::settings_commands::account::set_permission_level,
             commands::settings_commands::smtp::save_smtp,
             commands::settings_commands::account::set_display_name,
             commands::settings_commands::account::set_mail_language,

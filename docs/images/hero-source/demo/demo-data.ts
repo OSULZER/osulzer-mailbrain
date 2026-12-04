@@ -241,7 +241,6 @@ export const STYLE: StyleSettings = {
 
 export function accountSettings(accountId: number): AccountSettings {
   return {
-    permission_level: 2,
     display_name: accountId === 1 ? 'Musterfirma GmbH' : 'Anna Berger',
     smtp: { host: 'smtp.example.com', port: 465, security: 'tls' },
     signatures: [{
