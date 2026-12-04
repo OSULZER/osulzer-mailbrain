@@ -16,6 +16,7 @@ use crate::db::messages::{self, NewMessage};
 use crate::db::{drafts, recipients, signatures};
 use crate::mail::model::Address;
 use crate::secrets::{MemoryStore, SecretStore};
+use crate::style::Register;
 use mail_parser::MimeHeaders;
 
 // ---------------------------------------------------------------- fixture
@@ -30,6 +31,8 @@ struct Fx {
     changes: Arc<StdMutex<Vec<i64>>>,
     secrets: Arc<MemoryStore>,
     acc: i64,
+    /// The agent's level for `acc` (see `g`); `level` changes it.
+    lvl: std::cell::Cell<u8>,
     inbox: i64,
     archive: i64,
     trash: i64,
@@ -66,7 +69,6 @@ fn fx_with(host: &str) -> Fx {
                 },
                 1,
             )?;
-            accounts::set_permission_level(c, acc, 3)?;
             accounts::set_display_name(c, acc, Some("Me Myself"))?;
             // The quote line and forward header follow the UI language by default: pin it.
             crate::db::settings::set_ui_language(c, crate::i18n::UiLanguage::De)?;
@@ -134,6 +136,7 @@ fn fx_with(host: &str) -> Fx {
         changes,
         secrets,
         acc,
+        lvl: std::cell::Cell::new(3),
         inbox,
         archive,
         trash,
@@ -149,10 +152,18 @@ fn fx() -> Fx {
 }
 
 impl Fx {
+    /// Sets the level an agent has for the fixture account (the account's own
+    /// `permission_level` decides nothing any more).
     fn level(&self, level: u8) {
-        self.db
-            .write(|c| accounts::set_permission_level(c, self.acc, level))
-            .unwrap();
+        self.lvl.set(level);
+    }
+
+    /// The grants of an agent with the current level for the fixture account only.
+    fn g(&self) -> Grants {
+        Grants::Client {
+            client_id: 1,
+            levels: [(self.acc, self.lvl.get())].into(),
+        }
     }
 
     fn allow(&self, entry: &str) {
@@ -303,12 +314,10 @@ async fn disallowed_recipient_saves_a_draft_and_names_the_blocked_addresses() {
     f.state().appends.push_back(Ok(Some((4, 31))));
     let o = f
         .svc
-        .send(SendRequest::New(mail(
-            f.acc,
-            &["ok@firma.at", "evil@x.com"],
-            &[],
-            &[],
-        )))
+        .send(
+            SendRequest::New(mail(f.acc, &["ok@firma.at", "evil@x.com"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert!(f.sends().is_empty(), "nothing may be sent");
@@ -338,12 +347,15 @@ async fn a_disallowed_bcc_recipient_blocks_the_send() {
     f.allow("@firma.at");
     let o = f
         .svc
-        .send(SendRequest::New(mail(
-            f.acc,
-            &["ok@firma.at"],
-            &["chef@firma.at"],
-            &["spy@evil.com"],
-        )))
+        .send(
+            SendRequest::New(mail(
+                f.acc,
+                &["ok@firma.at"],
+                &["chef@firma.at"],
+                &["spy@evil.com"],
+            )),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert!(f.sends().is_empty());
@@ -360,12 +372,15 @@ async fn a_display_name_trick_is_judged_by_the_real_address() {
     f.allow("buchhaltung@firma.at");
     let o = f
         .svc
-        .send(SendRequest::New(mail(
-            f.acc,
-            &["\"buchhaltung@firma.at\" <evil@x.com>"],
-            &[],
-            &[],
-        )))
+        .send(
+            SendRequest::New(mail(
+                f.acc,
+                &["\"buchhaltung@firma.at\" <evil@x.com>"],
+                &[],
+                &[],
+            )),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert!(f.sends().is_empty());
@@ -382,12 +397,15 @@ async fn allowed_recipients_and_the_own_address_are_sent() {
     f.allow("anna@partner.de");
     let o = f
         .svc
-        .send(SendRequest::New(mail(
-            f.acc,
-            &["Chef <CHEF@Firma.AT>"],
-            &["anna@partner.de"],
-            &["me@x.de"],
-        )))
+        .send(
+            SendRequest::New(mail(
+                f.acc,
+                &["Chef <CHEF@Firma.AT>"],
+                &["anna@partner.de"],
+                &["me@x.de"],
+            )),
+            &f.g(),
+        )
         .await
         .unwrap();
     let sends = f.sends();
@@ -404,7 +422,10 @@ async fn the_own_address_needs_no_list_entry() {
     let f = fx();
     let o = f
         .svc
-        .send(SendRequest::New(mail(f.acc, &["Me@X.de"], &[], &[])))
+        .send(
+            SendRequest::New(mail(f.acc, &["Me@X.de"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true));
@@ -420,24 +441,20 @@ async fn idn_domains_are_compared_in_their_delivered_spelling() {
     // Unicode entry, mixed-case Unicode address; punycode entry, Unicode address.
     let o = f
         .svc
-        .send(SendRequest::New(mail(
-            f.acc,
-            &["max@BÜCHER.de", "eva@müller.at"],
-            &[],
-            &[],
-        )))
+        .send(
+            SendRequest::New(mail(f.acc, &["max@BÜCHER.de", "eva@müller.at"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true), "{o:?}");
     // Cyrillic "а" (U+0430) in a lookalike domain must not match the ASCII entry.
     let o = f
         .svc
-        .send(SendRequest::New(mail(
-            f.acc,
-            &["boss@p\u{430}ypal.com"],
-            &[],
-            &[],
-        )))
+        .send(
+            SendRequest::New(mail(f.acc, &["boss@p\u{430}ypal.com"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(false));
@@ -453,11 +470,11 @@ async fn sending_a_draft_with_disallowed_recipients_keeps_the_draft() {
     let f = fx();
     let d = f
         .svc
-        .create_draft(mail(f.acc, &["evil@x.com"], &[], &[]))
+        .create_draft(mail(f.acc, &["evil@x.com"], &[], &[]), &f.g())
         .await
         .unwrap();
     let id = d.result["draft_id"].as_i64().unwrap();
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert!(f.sends().is_empty());
     assert_eq!(result_json(&o.result)["sent"], json!(false));
     assert_eq!(result_json(&o.result)["draft_id"], json!(id));
@@ -475,50 +492,240 @@ async fn every_level_boundary_is_enforced() {
     f.level(1);
     let m = || mail(f.acc, &["me@x.de"], &[], &[]);
     assert_eq!(
-        f.svc.create_draft(m()).await,
+        f.svc.create_draft(m(), &f.g()).await,
         Err(ActionRefusal::Permission { needed: 2, have: 1 })
     );
     assert_eq!(
         f.svc
-            .reply_draft(f.msg, "ok", false, SignatureChoice::None, None)
+            .reply_draft(f.msg, "ok", false, SignatureChoice::None, None, &f.g())
             .await,
         Err(ActionRefusal::Permission { needed: 2, have: 1 })
     );
     assert_eq!(f.state().connects, 0, "a refused call never connects");
     f.level(2);
-    assert!(f.svc.create_draft(m()).await.is_ok());
+    assert!(f.svc.create_draft(m(), &f.g()).await.is_ok());
     assert!(f
         .svc
-        .reply_draft(f.msg, "ok", false, SignatureChoice::None, None)
+        .reply_draft(f.msg, "ok", false, SignatureChoice::None, None, &f.g())
         .await
         .is_ok());
     let refused = Err(ActionRefusal::Permission { needed: 3, have: 2 });
     assert_eq!(
-        f.svc.send(SendRequest::New(m())).await.err(),
+        f.svc.send(SendRequest::New(m()), &f.g()).await.err(),
         Some(ActionRefusal::Permission { needed: 3, have: 2 })
     );
-    assert_eq!(f.svc.move_to(f.msg, None, f.other).await, refused);
-    assert_eq!(f.svc.archive(f.msg, None).await, refused);
-    assert_eq!(f.svc.trash(f.msg, None).await, refused);
-    assert_eq!(f.svc.set_flags(f.msg, Some(true), None).await, refused);
+    assert_eq!(f.svc.move_to(f.msg, None, f.other, &f.g()).await, refused);
+    assert_eq!(f.svc.archive(f.msg, None, &f.g()).await, refused);
+    assert_eq!(f.svc.trash(f.msg, None, &f.g()).await, refused);
+    assert_eq!(
+        f.svc.set_flags(f.msg, Some(true), None, &f.g()).await,
+        refused
+    );
     assert!(f.sends().is_empty());
     assert_eq!(f.state().connects, 2);
     f.level(3);
-    assert!(f.svc.set_flags(f.msg, Some(true), None).await.is_ok());
-    assert!(f.svc.send(SendRequest::New(m())).await.is_ok());
-    assert!(f.svc.move_to(f.msg, None, f.other).await.is_ok());
+    assert!(f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .is_ok());
+    assert!(f.svc.send(SendRequest::New(m()), &f.g()).await.is_ok());
+    assert!(f.svc.move_to(f.msg, None, f.other, &f.g()).await.is_ok());
 }
 
 #[tokio::test]
 async fn a_downgrade_between_two_calls_refuses_the_second() {
     let f = fx();
-    assert!(f.svc.set_flags(f.msg, Some(true), None).await.is_ok());
+    assert!(f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .is_ok());
     f.level(1);
     assert_eq!(
-        f.svc.set_flags(f.msg, Some(false), None).await,
+        f.svc.set_flags(f.msg, Some(false), None, &f.g()).await,
         Err(ActionRefusal::Permission { needed: 3, have: 1 })
     );
     assert_eq!(f.state().connects, 1);
+}
+
+// ------------------------------------------- grants per agent and account
+
+/// An agent with these levels (account id, level).
+fn agent(levels: &[(i64, u8)]) -> Grants {
+    Grants::Client {
+        client_id: 1,
+        levels: levels.iter().copied().collect(),
+    }
+}
+
+#[tokio::test]
+async fn draft_refused_for_read_grant_with_pair_level() {
+    let f = fx();
+    let read_only = agent(&[(f.acc, 1)]);
+    assert_eq!(
+        f.svc
+            .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &read_only)
+            .await,
+        Err(ActionRefusal::Permission { needed: 2, have: 1 })
+    );
+    assert_eq!(
+        f.svc
+            .reply_draft(f.msg, "ok", false, SignatureChoice::None, None, &read_only)
+            .await,
+        Err(ActionRefusal::Permission { needed: 2, have: 1 })
+    );
+    assert_eq!(f.state().connects, 0, "a refused call never connects");
+    let drafts_level = agent(&[(f.acc, 2)]);
+    assert!(f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &drafts_level)
+        .await
+        .is_ok());
+}
+
+#[tokio::test]
+async fn ungranted_account_is_not_found_not_permission() {
+    let f = fx();
+    let none = agent(&[]);
+    let elsewhere = agent(&[(f.acc + 100, 3)]);
+    for g in [&none, &elsewhere] {
+        assert_eq!(
+            f.svc
+                .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), g)
+                .await,
+            Err(ActionRefusal::NotFound)
+        );
+        assert_eq!(
+            f.svc
+                .reply_draft(f.msg, "ok", false, SignatureChoice::None, None, g)
+                .await,
+            Err(ActionRefusal::NotFound)
+        );
+        assert_eq!(
+            f.svc.archive(f.msg, None, g).await,
+            Err(ActionRefusal::NotFound)
+        );
+        assert_eq!(
+            f.svc.set_flags(f.msg, Some(true), None, g).await,
+            Err(ActionRefusal::NotFound)
+        );
+        assert_eq!(
+            f.svc
+                .mark_processed(f.msg, None, true, "agent", g)
+                .await
+                .err(),
+            Some(ActionRefusal::NotFound)
+        );
+        assert_eq!(
+            f.svc
+                .save_style_guide(f.acc, Register::Formal, "x".into(), g)
+                .await
+                .err(),
+            Some(ActionRefusal::NotFound)
+        );
+    }
+    // the same answer, text included, as for a message that does not exist
+    let ungranted = f
+        .svc
+        .reply_draft(f.msg, "ok", false, SignatureChoice::None, None, &none)
+        .await
+        .unwrap_err();
+    let missing = f
+        .svc
+        .reply_draft(9999, "ok", false, SignatureChoice::None, None, &none)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (ungranted.to_string(), ungranted.message()),
+        (missing.to_string(), missing.message())
+    );
+    assert_eq!(f.state().connects, 0);
+}
+
+#[tokio::test]
+async fn unrestricted_ignores_account_permission_level() {
+    let f = fx();
+    f.db.write(|c| accounts::set_permission_level(c, f.acc, 1))
+        .unwrap();
+    assert!(f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &Grants::Unrestricted)
+        .await
+        .is_ok());
+    // and a full grant works although the account itself says 1
+    assert!(f
+        .svc
+        .set_flags(f.msg, Some(true), None, &agent(&[(f.acc, 3)]))
+        .await
+        .is_ok());
+}
+
+#[tokio::test]
+async fn a_message_in_two_mailboxes_acts_in_the_one_the_agent_may() {
+    let f = fx();
+    let (b, b_inbox, b_drafts) =
+        f.db.write(|c| {
+            let b = accounts::insert(c, &crate::db::testutil::new_account("b@x.de"), 1)?;
+            let mk = |path: &str, role: FolderRole, uv: u32| {
+                let id = folders::upsert(c, b, path, Some(role)).unwrap();
+                folders::set_state(c, id, uv, None, 0).unwrap();
+                id
+            };
+            let inbox = mk("INBOX", FolderRole::Inbox, 1);
+            let drafts = mk("Entwürfe", FolderRole::Drafts, 4);
+            messages::upsert_location(c, f.msg, inbox, 20, &[], &[])?;
+            Ok((b, inbox, drafts))
+        })
+        .unwrap();
+    f.secrets.set_password(b, PW).unwrap();
+    assert!(b_inbox > 0);
+    // A (granted 1) holds the first location, B (granted 3) the second
+    let g = agent(&[(f.acc, 1), (b, 3)]);
+    let o = f
+        .svc
+        .reply_draft(f.msg, "ok", false, SignatureChoice::None, None, &g)
+        .await
+        .unwrap();
+    assert_eq!(o.account_id, b);
+    let d = f.draft(o.result["draft_id"].as_i64().unwrap());
+    assert_eq!((d.account_id, d.folder_id), (b, Some(b_drafts)));
+    // only A granted at 1: refused with the visible level; nothing visible: not found
+    assert_eq!(
+        f.svc
+            .reply_draft(
+                f.msg,
+                "ok",
+                false,
+                SignatureChoice::None,
+                None,
+                &agent(&[(f.acc, 1)])
+            )
+            .await
+            .err(),
+        Some(ActionRefusal::Permission { needed: 2, have: 1 })
+    );
+    assert_eq!(
+        f.svc
+            .reply_draft(
+                f.msg,
+                "ok",
+                false,
+                SignatureChoice::None,
+                None,
+                &agent(&[(f.acc, 1), (b, 2)])
+            )
+            .await
+            .map(|o| o.account_id),
+        Ok(b)
+    );
+    assert_eq!(
+        f.svc
+            .archive(f.msg, None, &agent(&[(f.acc, 2), (b, 1)]))
+            .await
+            .err(),
+        Some(ActionRefusal::Permission { needed: 3, have: 2 })
+    );
 }
 
 // ------------------------------------------- review focus 3: moves
@@ -526,7 +733,7 @@ async fn a_downgrade_between_two_calls_refuses_the_second() {
 #[tokio::test]
 async fn a_move_without_new_uid_removes_the_old_location_only() {
     let f = fx();
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     assert_eq!(f.calls(), vec!["move INBOX 1 10 -> Projekte"]);
     assert!(f.locations().is_empty());
     assert_eq!(
@@ -549,7 +756,7 @@ async fn a_move_without_new_uid_removes_the_old_location_only() {
 async fn a_move_with_new_uid_of_the_stored_uidvalidity_stores_the_new_location() {
     let f = fx();
     f.state().moves.push_back(Ok(Some((6, 77))));
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     assert_eq!(
         f.locations(),
         vec![(f.other, 77, vec!["\\Answered".to_string()])]
@@ -566,7 +773,7 @@ async fn a_move_with_new_uid_of_the_stored_uidvalidity_stores_the_new_location()
 async fn a_new_uid_of_another_uidvalidity_is_not_stored() {
     let f = fx();
     f.state().moves.push_back(Ok(Some((999, 77))));
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     assert!(f.locations().is_empty());
     assert_eq!(o.undo.unwrap()["uid_after"], json!(null));
 }
@@ -575,7 +782,10 @@ async fn a_new_uid_of_another_uidvalidity_is_not_stored() {
 async fn a_vanished_mail_is_gone_without_db_change_or_undo_data() {
     let f = fx();
     f.state().moves.push_back(Err(ActionError::Gone));
-    assert_eq!(f.svc.archive(f.msg, None).await, Err(ActionRefusal::Gone));
+    assert_eq!(
+        f.svc.archive(f.msg, None, &f.g()).await,
+        Err(ActionRefusal::Gone)
+    );
     assert_eq!(f.locations().len(), 1);
     assert!(f.changes().is_empty());
     let st = f.state();
@@ -592,7 +802,7 @@ async fn a_changed_uidvalidity_refuses_and_triggers_a_resync() {
     f.state()
         .moves
         .push_back(Err(ActionError::UidValidityChanged));
-    let r = f.svc.trash(f.msg, None).await;
+    let r = f.svc.trash(f.msg, None, &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::FolderChanged));
     assert_eq!(
         ActionRefusal::FolderChanged.to_string(),
@@ -609,7 +819,7 @@ async fn a_partial_fallback_move_fails_and_triggers_a_resync() {
     f.state()
         .moves
         .push_back(Err(ActionError::Partial("copied, not removed")));
-    let r = f.svc.move_to(f.msg, None, f.other).await;
+    let r = f.svc.move_to(f.msg, None, f.other, &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::PartialMove));
     assert_eq!(f.locations().len(), 1);
     assert_eq!(f.changes(), vec![f.acc]);
@@ -627,11 +837,11 @@ async fn archive_and_trash_need_their_role_folder() {
     })
     .unwrap();
     assert_eq!(
-        f.svc.archive(f.msg, None).await,
+        f.svc.archive(f.msg, None, &f.g()).await,
         Err(ActionRefusal::NoFolder("archive"))
     );
     assert_eq!(
-        f.svc.trash(f.msg, None).await,
+        f.svc.trash(f.msg, None, &f.g()).await,
         Err(ActionRefusal::NoFolder("trash"))
     );
     assert_eq!(f.state().connects, 0);
@@ -640,11 +850,11 @@ async fn archive_and_trash_need_their_role_folder() {
 #[tokio::test]
 async fn archive_and_trash_move_to_the_role_folders() {
     let f = fx();
-    let o = f.svc.trash(f.msg, None).await.unwrap();
+    let o = f.svc.trash(f.msg, None, &f.g()).await.unwrap();
     assert_eq!(o.summary, UiMessage::new(Code::Trashed));
     assert_eq!(o.result["folder_id"], json!(f.trash));
     f.add_location(f.inbox, 11);
-    let o = f.svc.archive(f.msg, Some(f.inbox)).await.unwrap();
+    let o = f.svc.archive(f.msg, Some(f.inbox), &f.g()).await.unwrap();
     assert_eq!(o.summary, UiMessage::new(Code::Archived));
     assert_eq!(
         f.calls(),
@@ -663,12 +873,12 @@ async fn role_folders_follow_the_users_choice() {
         folders::set_role_override(c, acc, FolderRole::Trash, Some("Weg"))
     })
     .unwrap();
-    let o = f.svc.archive(f.msg, None).await.unwrap();
+    let o = f.svc.archive(f.msg, None, &f.g()).await.unwrap();
     assert_eq!(o.result["folder_id"], json!(f.other));
     f.add_location(f.inbox, 11);
-    f.svc.trash(f.msg, Some(f.inbox)).await.unwrap();
+    f.svc.trash(f.msg, Some(f.inbox), &f.g()).await.unwrap();
     f.svc
-        .create_draft(mail(acc, &["x@y.at"], &[], &[]))
+        .create_draft(mail(acc, &["x@y.at"], &[], &[]), &f.g())
         .await
         .unwrap();
     let calls = f.calls();
@@ -683,24 +893,24 @@ async fn the_location_is_chosen_by_folder_then_inbox_then_lowest_id() {
     // a second location in another folder, inserted after the inbox one
     f.add_location(f.other, 20);
     f.svc
-        .move_to(f.msg, Some(f.other), f.archive)
+        .move_to(f.msg, Some(f.other), f.archive, &f.g())
         .await
         .unwrap();
     assert_eq!(f.calls().last().unwrap(), "move Projekte 6 20 -> Archiv");
     assert_eq!(
-        f.svc.move_to(f.msg, Some(f.trash), f.archive).await,
+        f.svc.move_to(f.msg, Some(f.trash), f.archive, &f.g()).await,
         Err(ActionRefusal::NotFound)
     );
     assert_eq!(
-        f.svc.move_to(f.msg, None, f.inbox).await,
+        f.svc.move_to(f.msg, None, f.inbox, &f.g()).await,
         Err(ActionRefusal::AlreadyInFolder)
     );
     assert_eq!(
-        f.svc.move_to(f.msg, None, 9999).await,
+        f.svc.move_to(f.msg, None, 9999, &f.g()).await,
         Err(ActionRefusal::NotFound)
     );
     assert_eq!(
-        f.svc.move_to(9999, None, f.archive).await,
+        f.svc.move_to(9999, None, f.archive, &f.g()).await,
         Err(ActionRefusal::NotFound)
     );
 }
@@ -713,7 +923,7 @@ async fn flags_apply_to_all_locations_and_can_be_undone() {
     f.add_location(f.other, 20);
     let o = f
         .svc
-        .set_flags(f.msg, Some(true), Some(true))
+        .set_flags(f.msg, Some(true), Some(true), &f.g())
         .await
         .unwrap();
     assert_eq!(
@@ -766,7 +976,11 @@ async fn set_flags_failing_on_the_second_folder_reports_a_partial_result_with_un
     f.state()
         .flags
         .push_back(Err(ActionError::Connection("reset".into())));
-    let o = f.svc.set_flags(f.msg, Some(true), None).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .unwrap();
     assert_eq!(o.result["partial"], json!(true));
     assert_eq!(o.result["locations"], json!(1));
     assert_eq!(o.result["failed_locations"], json!(1));
@@ -800,7 +1014,11 @@ async fn set_flags_failing_on_the_second_of_three_folders_counts_two_failed_loca
     f.state()
         .flags
         .push_back(Err(ActionError::Connection("reset".into())));
-    let o = f.svc.set_flags(f.msg, Some(true), None).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .unwrap();
     assert_eq!(o.result["locations"], json!(1));
     assert_eq!(o.result["failed_locations"], json!(2));
     assert_eq!(f.calls().len(), 2, "the third location is not tried");
@@ -818,18 +1036,22 @@ async fn set_flags_failing_on_the_second_of_three_folders_counts_two_failed_loca
 async fn flags_need_a_change_and_skip_vanished_locations() {
     let f = fx();
     assert_eq!(
-        f.svc.set_flags(f.msg, None, None).await,
+        f.svc.set_flags(f.msg, None, None, &f.g()).await,
         Err(ActionRefusal::NoFlagChange)
     );
     f.add_location(f.other, 20);
     f.state().flags.push_back(Err(ActionError::Gone));
-    let o = f.svc.set_flags(f.msg, Some(false), None).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(f.msg, Some(false), None, &f.g())
+        .await
+        .unwrap();
     assert_eq!(o.summary, UiMessage::new(Code::FlagUnseen));
     assert_eq!(o.undo.unwrap()["before"].as_array().unwrap().len(), 1);
     f.state().flags.push_back(Err(ActionError::Gone));
     f.state().flags.push_back(Err(ActionError::Gone));
     assert_eq!(
-        f.svc.set_flags(f.msg, None, Some(true)).await,
+        f.svc.set_flags(f.msg, None, Some(true), &f.g()).await,
         Err(ActionRefusal::Gone)
     );
 }
@@ -840,7 +1062,7 @@ async fn flags_need_a_change_and_skip_vanished_locations() {
 async fn undo_of_a_move_with_known_uid_moves_it_back() {
     let f = fx();
     f.state().moves.push_back(Ok(Some((2, 77))));
-    let o = f.svc.archive(f.msg, None).await.unwrap();
+    let o = f.svc.archive(f.msg, None, &f.g()).await.unwrap();
     let id = f.log("archive_email", &o);
     f.state().moves.push_back(Ok(Some((1, 12))));
     let r = f.svc.undo(id, now_ts()).await.unwrap();
@@ -863,9 +1085,24 @@ async fn undo_of_a_move_with_known_uid_moves_it_back() {
 }
 
 #[tokio::test]
+async fn undo_runs_unrestricted() {
+    // the user acts in the app: neither the account's level nor any agent's grants apply
+    let f = fx();
+    f.state().moves.push_back(Ok(Some((2, 77))));
+    let o = f.svc.archive(f.msg, None, &f.g()).await.unwrap();
+    let id = f.log("archive_email", &o);
+    f.db.write(|c| accounts::set_permission_level(c, f.acc, 1))
+        .unwrap();
+    f.level(0);
+    f.state().moves.push_back(Ok(Some((1, 12))));
+    let r = f.svc.undo(id, now_ts()).await.unwrap();
+    assert_eq!(r.summary, UiMessage::new(Code::Undone));
+}
+
+#[tokio::test]
 async fn undo_of_a_move_without_uid_searches_the_message_id() {
     let f = fx();
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     let id = f.log("move_email", &o);
     f.state().searches.push_back(Ok(vec![55]));
     f.svc.undo(id, now_ts()).await.unwrap();
@@ -881,7 +1118,7 @@ async fn undo_of_a_move_without_uid_searches_the_message_id() {
 #[tokio::test]
 async fn undo_after_a_foreign_move_is_gone_and_moves_nothing() {
     let f = fx();
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     let id = f.log("move_email", &o);
     // not found by Message-ID: nothing is moved
     assert_eq!(f.svc.undo(id, now_ts()).await, Err(ActionRefusal::Gone));
@@ -891,7 +1128,7 @@ async fn undo_after_a_foreign_move_is_gone_and_moves_nothing() {
     // with a known UID the server reports it gone
     let f = fx();
     f.state().moves.push_back(Ok(Some((6, 77))));
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     let id = f.log("move_email", &o);
     f.state().moves.push_back(Err(ActionError::Gone));
     let r = f.svc.undo(id, now_ts()).await;
@@ -906,7 +1143,11 @@ async fn undo_after_a_foreign_move_is_gone_and_moves_nothing() {
 #[tokio::test]
 async fn undo_refuses_twice_and_without_data() {
     let f = fx();
-    let o = f.svc.set_flags(f.msg, Some(true), None).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .unwrap();
     let id = f.log("set_flags", &o);
     f.svc.undo(id, now_ts()).await.unwrap();
     assert_eq!(
@@ -915,7 +1156,7 @@ async fn undo_refuses_twice_and_without_data() {
     );
     let d = f
         .svc
-        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]))
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
         .await
         .unwrap();
     let id = f.log("create_draft", &d);
@@ -927,7 +1168,7 @@ async fn undo_refuses_twice_and_without_data() {
         f.svc.undo(9999, now_ts()).await,
         Err(ActionRefusal::UndoEntryUnknown)
     );
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     let id = f.log("move_email", &o);
     assert_eq!(
         f.svc
@@ -940,7 +1181,11 @@ async fn undo_refuses_twice_and_without_data() {
 #[tokio::test]
 async fn a_refused_undo_is_logged_with_its_reason() {
     let f = fx();
-    let o = f.svc.set_flags(f.msg, Some(true), None).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .unwrap();
     let id = f.log("set_flags", &o);
     f.svc.undo(id, now_ts()).await.unwrap();
     assert!(f.svc.undo(id, now_ts()).await.is_err());
@@ -960,7 +1205,10 @@ async fn create_draft_appends_to_drafts_with_the_default_signature() {
     f.state().appends.push_back(Ok(Some((4, 9))));
     let o = f
         .svc
-        .create_draft(mail(f.acc, &["Anna <anna@y.com>"], &["b@y.com"], &[]))
+        .create_draft(
+            mail(f.acc, &["Anna <anna@y.com>"], &["b@y.com"], &[]),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(o.summary, UiMessage::new(Code::DraftCreated));
@@ -1003,7 +1251,7 @@ async fn create_draft_carries_the_signature_images_as_inline_parts() {
     .unwrap();
     f.state().appends.push_back(Ok(Some((4, 9))));
     f.svc
-        .create_draft(mail(f.acc, &["Anna <anna@y.com>"], &[], &[]))
+        .create_draft(mail(f.acc, &["Anna <anna@y.com>"], &[], &[]), &f.g())
         .await
         .unwrap();
     let bytes = f.state().appended[0].2.clone();
@@ -1025,7 +1273,7 @@ async fn an_appenduid_of_another_uidvalidity_is_not_stored_for_a_draft() {
     f.state().appends.push_back(Ok(Some((44, 9))));
     let o = f
         .svc
-        .create_draft(mail(f.acc, &["a@y.com"], &[], &[]))
+        .create_draft(mail(f.acc, &["a@y.com"], &[], &[]), &f.g())
         .await
         .unwrap();
     let d = f.draft(o.result["draft_id"].as_i64().unwrap());
@@ -1044,12 +1292,12 @@ async fn a_foreign_signature_is_invalid_and_a_missing_drafts_folder_is_refused()
     let mut m = mail(f.acc, &["a@y.com"], &[], &[]);
     m.signature = SignatureChoice::Id(other);
     assert!(matches!(
-        f.svc.create_draft(m.clone()).await,
+        f.svc.create_draft(m.clone(), &f.g()).await,
         Err(ActionRefusal::Invalid(_))
     ));
     m.signature = SignatureChoice::Id(9999);
     assert!(matches!(
-        f.svc.create_draft(m).await,
+        f.svc.create_draft(m, &f.g()).await,
         Err(ActionRefusal::Invalid(_))
     ));
     f.db.write(|c| {
@@ -1059,7 +1307,7 @@ async fn a_foreign_signature_is_invalid_and_a_missing_drafts_folder_is_refused()
     .unwrap();
     assert_eq!(
         f.svc
-            .create_draft(mail(f.acc, &["a@y.com"], &[], &[]))
+            .create_draft(mail(f.acc, &["a@y.com"], &[], &[]), &f.g())
             .await,
         Err(ActionRefusal::NoFolder("drafts"))
     );
@@ -1079,7 +1327,7 @@ async fn a_reply_carries_the_parents_references_chain() {
     })
     .unwrap();
     f.svc
-        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None)
+        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None, &f.g())
         .await
         .unwrap();
     let body = text(&f.state().appended[0].2);
@@ -1102,7 +1350,7 @@ async fn reply_draft_addresses_the_sender_and_quotes_the_original() {
     let f = fx();
     let o = f
         .svc
-        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None)
+        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None, &f.g())
         .await
         .unwrap();
     assert_eq!(o.summary, UiMessage::new(Code::ReplyDraftCreated));
@@ -1120,7 +1368,7 @@ async fn reply_draft_addresses_the_sender_and_quotes_the_original() {
 
     let o = f
         .svc
-        .reply_draft(f.msg, "Danke!", true, SignatureChoice::None, None)
+        .reply_draft(f.msg, "Danke!", true, SignatureChoice::None, None, &f.g())
         .await
         .unwrap();
     let d = f.draft(o.result["draft_id"].as_i64().unwrap());
@@ -1133,7 +1381,7 @@ async fn the_quote_line_follows_the_account_mail_language_unless_the_agent_choos
     f.db.write(|c| accounts::set_mail_language(c, f.acc, Some(Lang::En)))
         .unwrap();
     f.svc
-        .reply_draft(f.msg, "Thanks!", false, SignatureChoice::None, None)
+        .reply_draft(f.msg, "Thanks!", false, SignatureChoice::None, None, &f.g())
         .await
         .unwrap();
     let body = text(&f.state().appended[0].2);
@@ -1148,6 +1396,7 @@ async fn the_quote_line_follows_the_account_mail_language_unless_the_agent_choos
             false,
             SignatureChoice::None,
             Some(Lang::De),
+            &f.g(),
         )
         .await
         .unwrap();
@@ -1163,7 +1412,7 @@ async fn the_quote_line_follows_the_account_mail_language_unless_the_agent_choos
     })
     .unwrap();
     f.svc
-        .reply_draft(f.msg, "Thanks!", false, SignatureChoice::None, None)
+        .reply_draft(f.msg, "Thanks!", false, SignatureChoice::None, None, &f.g())
         .await
         .unwrap();
     assert!(text(&f.state().appended[2].2).contains(" wrote:"));
@@ -1184,13 +1433,14 @@ async fn a_reply_draft_keeps_the_language_it_was_composed_in() {
             false,
             SignatureChoice::None,
             Some(Lang::De),
+            &f.g(),
         )
         .await
         .unwrap();
     let id = o.result["draft_id"].as_i64().unwrap();
     assert_eq!(f.draft(id).mail_language, Some(Lang::De));
     f.state().searches.push_back(Ok(vec![31]));
-    f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     let body = text(&f.sends()[0].1);
     assert!(body.contains("schrieb Anna"), "{body}");
     assert!(!body.contains(" wrote:"), "{body}");
@@ -1260,7 +1510,7 @@ async fn a_reply_to_a_mail_without_sender_is_invalid() {
     .unwrap();
     assert_eq!(
         f.svc
-            .reply_draft(f.msg, "x", true, SignatureChoice::None, None)
+            .reply_draft(f.msg, "x", true, SignatureChoice::None, None, &f.g())
             .await,
         Err(ActionRefusal::Invalid(
             "the original email has no sender address to reply to".into()
@@ -1277,13 +1527,13 @@ async fn sending_a_draft_removes_it_with_uidplus() {
     f.allow("@y.com");
     let d = f
         .svc
-        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None)
+        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None, &f.g())
         .await
         .unwrap();
     let id = d.result["draft_id"].as_i64().unwrap();
     let header = f.draft(id).message_id_header;
     f.state().searches.push_back(Ok(vec![9]));
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true));
     assert_eq!(result_json(&o.result)["draft_removed"], json!(true));
     let sends = f.sends();
@@ -1300,7 +1550,7 @@ async fn sending_a_draft_removes_it_with_uidplus() {
     );
     assert!(f.draft(id).sent_at.is_some());
     assert_eq!(
-        f.svc.send(SendRequest::DraftId(id)).await,
+        f.svc.send(SendRequest::DraftId(id), &f.g()).await,
         Err(ActionRefusal::DraftAlreadySent)
     );
     assert_eq!(f.sends().len(), 1);
@@ -1311,13 +1561,13 @@ async fn without_uidplus_the_sent_draft_stays_on_the_server() {
     let f = fx();
     let d = f
         .svc
-        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]))
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
         .await
         .unwrap();
     let id = d.result["draft_id"].as_i64().unwrap();
     f.state().caps.uidplus = false;
     f.state().searches.push_back(Ok(vec![9]));
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true));
     assert_eq!(result_json(&o.result)["draft_removed"], json!(false));
     assert_eq!(
@@ -1335,7 +1585,10 @@ async fn without_uidplus_the_sent_draft_stays_on_the_server() {
 async fn gmail_gets_no_sent_copy_others_do() {
     let f = fx();
     f.svc
-        .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     {
@@ -1351,7 +1604,10 @@ async fn gmail_gets_no_sent_copy_others_do() {
     f.state().caps.gmail = true;
     let o = f
         .svc
-        .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert!(f.state().appended.is_empty());
@@ -1359,7 +1615,10 @@ async fn gmail_gets_no_sent_copy_others_do() {
 
     let f = fx_with("IMAP.gmail.com");
     f.svc
-        .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(f.sends().len(), 1);
@@ -1375,7 +1634,10 @@ async fn a_failed_sent_copy_does_not_fail_the_send() {
         .push_back(Err(ActionError::Rejected("quota".into())));
     let o = f
         .svc
-        .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true));
@@ -1391,7 +1653,10 @@ async fn a_failed_sent_copy_does_not_fail_the_send() {
     f.state().connect_error = Some(ActionError::Connection("x".into()));
     let o = f
         .svc
-        .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent_copy"], json!("failed"));
@@ -1404,7 +1669,10 @@ async fn a_failed_sent_copy_does_not_fail_the_send() {
     .unwrap();
     let o = f
         .svc
-        .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent_copy"], json!("failed"));
@@ -1425,7 +1693,10 @@ async fn sending_needs_smtp_settings_and_a_working_smtp() {
     .unwrap();
     assert_eq!(
         f.svc
-            .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+            .send(
+                SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+                &f.g()
+            )
             .await,
         Err(ActionRefusal::NoSmtp)
     );
@@ -1437,7 +1708,10 @@ async fn sending_needs_smtp_settings_and_a_working_smtp() {
         .push_back(Err(ActionError::Auth));
     assert_eq!(
         f.svc
-            .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+            .send(
+                SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+                &f.g()
+            )
             .await,
         Err(ActionRefusal::Auth)
     );
@@ -1451,10 +1725,16 @@ async fn sending_needs_smtp_settings_and_a_working_smtp() {
 async fn a_missing_password_is_an_auth_refusal() {
     let f = fx();
     f.secrets.delete_password(f.acc).unwrap();
-    assert_eq!(f.svc.archive(f.msg, None).await, Err(ActionRefusal::Auth));
+    assert_eq!(
+        f.svc.archive(f.msg, None, &f.g()).await,
+        Err(ActionRefusal::Auth)
+    );
     assert_eq!(
         f.svc
-            .send(SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])))
+            .send(
+                SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+                &f.g()
+            )
             .await,
         Err(ActionRefusal::Auth)
     );
@@ -1466,17 +1746,20 @@ async fn a_missing_password_is_an_auth_refusal() {
 async fn connection_errors_are_mapped_and_every_connection_is_logged_out() {
     let f = fx();
     f.state().connect_error = Some(ActionError::Auth);
-    assert_eq!(f.svc.archive(f.msg, None).await, Err(ActionRefusal::Auth));
+    assert_eq!(
+        f.svc.archive(f.msg, None, &f.g()).await,
+        Err(ActionRefusal::Auth)
+    );
     f.state().connect_error = Some(ActionError::Connection("down".into()));
     assert_eq!(
-        f.svc.archive(f.msg, None).await,
+        f.svc.archive(f.msg, None, &f.g()).await,
         Err(ActionRefusal::Connection)
     );
     f.state()
         .flags
         .push_back(Err(ActionError::Connection("x".into())));
     assert_eq!(
-        f.svc.set_flags(f.msg, Some(true), None).await,
+        f.svc.set_flags(f.msg, Some(true), None, &f.g()).await,
         Err(ActionRefusal::Connection)
     );
     f.state()
@@ -1484,7 +1767,7 @@ async fn connection_errors_are_mapped_and_every_connection_is_logged_out() {
         .push_back(Err(ActionError::Rejected("nope".into())));
     assert!(matches!(
         f.svc
-            .create_draft(mail(f.acc, &["a@y.com"], &[], &[]))
+            .create_draft(mail(f.acc, &["a@y.com"], &[], &[]), &f.g())
             .await,
         Err(ActionRefusal::Rejected(t)) if t == "nope"
     ));
@@ -1496,9 +1779,10 @@ async fn connection_errors_are_mapped_and_every_connection_is_logged_out() {
 async fn concurrent_calls_for_one_account_are_serialized() {
     let f = fx();
     f.state().delay = Some(Duration::from_millis(50));
+    let g = f.g();
     let (a, b) = tokio::join!(
-        f.svc.move_to(f.msg, None, f.other),
-        f.svc.archive(f.msg, None)
+        f.svc.move_to(f.msg, None, f.other, &g),
+        f.svc.archive(f.msg, None, &g)
     );
     let st = f.state();
     assert_eq!(st.max_active, 1, "the second call waited for the first");
@@ -1515,14 +1799,14 @@ fn the_service_and_its_futures_are_send() {
     fn sync<T: Send + Sync>() {}
     sync::<ActionService>();
     let f = fx();
-    send(&f.svc.send(SendRequest::DraftId(1)));
-    send(&f.svc.create_draft(mail(1, &[], &[], &[])));
+    send(&f.svc.send(SendRequest::DraftId(1), &f.g()));
+    send(&f.svc.create_draft(mail(1, &[], &[], &[]), &f.g()));
     send(
         &f.svc
-            .reply_draft(1, "x", false, SignatureChoice::None, None),
+            .reply_draft(1, "x", false, SignatureChoice::None, None, &f.g()),
     );
-    send(&f.svc.move_to(1, None, 2));
-    send(&f.svc.set_flags(1, Some(true), None));
+    send(&f.svc.move_to(1, None, 2, &f.g()));
+    send(&f.svc.set_flags(1, Some(true), None, &f.g()));
     send(&f.svc.undo(1, now_ts()));
 }
 
@@ -1531,7 +1815,11 @@ fn the_service_and_its_futures_are_send() {
 #[tokio::test]
 async fn undo_writes_its_own_activity_row_on_success_and_on_refusal() {
     let f = fx();
-    let o = f.svc.set_flags(f.msg, Some(true), None).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .unwrap();
     let id = f.log("set_flags", &o);
     let r = f.svc.undo(id, now_ts()).await.unwrap();
     assert_eq!(r.summary, UiMessage::new(Code::Undone));
@@ -1560,7 +1848,7 @@ async fn undo_writes_its_own_activity_row_on_success_and_on_refusal() {
 async fn concurrent_undos_change_the_server_once() {
     let f = fx();
     f.state().moves.push_back(Ok(Some((2, 77))));
-    let o = f.svc.archive(f.msg, None).await.unwrap();
+    let o = f.svc.archive(f.msg, None, &f.g()).await.unwrap();
     let id = f.log("archive_email", &o);
     f.state().delay = Some(Duration::from_millis(50));
     let (a, b) = tokio::join!(f.svc.undo(id, now_ts()), f.svc.undo(id, now_ts()));
@@ -1579,7 +1867,7 @@ async fn concurrent_undos_change_the_server_once() {
 #[tokio::test]
 async fn undo_with_several_message_id_matches_uses_only_a_stored_location() {
     let f = fx();
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     let id = f.log("move_email", &o);
     // two hits (substring search), none known locally: refused, nothing moved
     f.state().searches.push_back(Ok(vec![54, 55]));
@@ -1597,12 +1885,12 @@ async fn several_drafts_with_the_message_id_are_not_sent() {
     let f = fx();
     let d = f
         .svc
-        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]))
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
         .await
         .unwrap();
     let id = d.result["draft_id"].as_i64().unwrap();
     f.state().searches.push_back(Ok(vec![8, 9]));
-    let r = f.svc.send(SendRequest::DraftId(id)).await;
+    let r = f.svc.send(SendRequest::DraftId(id), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::DraftAmbiguous));
     assert!(f.sends().is_empty());
     assert!(!f.calls().iter().any(|c| c.starts_with("remove")));
@@ -1615,13 +1903,17 @@ async fn several_drafts_with_the_message_id_are_not_sent() {
 async fn draft_lookup_refuses(f: &Fx, script: impl FnOnce(&mut FakeState)) -> ActionRefusal {
     let d = f
         .svc
-        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None)
+        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None, &f.g())
         .await
         .unwrap();
     let id = d.result["draft_id"].as_i64().unwrap();
     let before = f.calls().len();
     script(&mut f.state());
-    let r = f.svc.send(SendRequest::DraftId(id)).await.unwrap_err();
+    let r = f
+        .svc
+        .send(SendRequest::DraftId(id), &f.g())
+        .await
+        .unwrap_err();
     assert!(f.sends().is_empty(), "{r:?}");
     let later = f.calls()[before..].to_vec();
     assert!(
@@ -1699,7 +1991,7 @@ async fn a_draft_whose_folder_is_gone_is_not_sent() {
     f.allow("@y.com");
     let d = f
         .svc
-        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None)
+        .reply_draft(f.msg, "Danke!", false, SignatureChoice::None, None, &f.g())
         .await
         .unwrap();
     let id = d.result["draft_id"].as_i64().unwrap();
@@ -1709,7 +2001,7 @@ async fn a_draft_whose_folder_is_gone_is_not_sent() {
     })
     .unwrap();
     assert_eq!(
-        f.svc.send(SendRequest::DraftId(id)).await,
+        f.svc.send(SendRequest::DraftId(id), &f.g()).await,
         Err(ActionRefusal::DraftGone)
     );
     assert!(f.sends().is_empty());
@@ -1719,7 +2011,7 @@ async fn a_draft_whose_folder_is_gone_is_not_sent() {
 async fn a_failed_local_write_after_a_move_reports_done_on_the_server() {
     let f = fx();
     f.fail_on("DELETE", "message_locations");
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     assert_eq!(o.summary, local_pending());
     assert_eq!(
         o.result["note"],
@@ -1734,7 +2026,11 @@ async fn a_failed_local_write_after_a_move_reports_done_on_the_server() {
 async fn a_failed_local_write_after_flags_reports_done_on_the_server() {
     let f = fx();
     f.fail_on("UPDATE", "message_locations");
-    let o = f.svc.set_flags(f.msg, Some(true), None).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .unwrap();
     assert_eq!(o.summary, local_pending());
     assert!(o.result["note"]
         .as_str()
@@ -1749,7 +2045,7 @@ async fn a_failed_local_draft_record_says_no_draft_id_is_available() {
     f.fail_on("INSERT", "drafts");
     let o = f
         .svc
-        .create_draft(mail(f.acc, &["a@y.com"], &[], &[]))
+        .create_draft(mail(f.acc, &["a@y.com"], &[], &[]), &f.g())
         .await
         .unwrap();
     assert_eq!(o.summary, local_pending());
@@ -1766,13 +2062,13 @@ async fn a_failed_mark_sent_keeps_the_send_successful() {
     let f = fx();
     let d = f
         .svc
-        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]))
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
         .await
         .unwrap();
     let id = d.result["draft_id"].as_i64().unwrap();
     f.fail_on("UPDATE", "drafts");
     f.state().searches.push_back(Ok(vec![9]));
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true));
     assert_eq!(result_json(&o.result)["draft_marked_sent"], json!(false));
     assert_eq!(
@@ -1795,12 +2091,10 @@ async fn blocked_recipients_without_a_saved_draft_name_the_addresses() {
     .unwrap();
     let r = f
         .svc
-        .send(SendRequest::New(mail(
-            f.acc,
-            &["evil@x.com", "me@x.de"],
-            &[],
-            &[],
-        )))
+        .send(
+            SendRequest::New(mail(f.acc, &["evil@x.com", "me@x.de"], &[], &[])),
+            &f.g(),
+        )
         .await;
     assert_eq!(
         r,
@@ -1815,7 +2109,11 @@ async fn blocked_recipients_without_a_saved_draft_name_the_addresses() {
 #[tokio::test]
 async fn flags_undo_after_a_uidvalidity_change_is_refused() {
     let f = fx();
-    let o = f.svc.set_flags(f.msg, Some(true), None).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(f.msg, Some(true), None, &f.g())
+        .await
+        .unwrap();
     let id = f.log("set_flags", &o);
     f.db.write(|c| folders::set_state(c, f.inbox, 99, None, 0))
         .unwrap();
@@ -1832,7 +2130,7 @@ async fn a_draft_edited_to_a_disallowed_recipient_is_not_sent() {
     let f = fx();
     let d = f
         .svc
-        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]))
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
         .await
         .unwrap();
     let id = d.result["draft_id"].as_i64().unwrap();
@@ -1844,7 +2142,7 @@ async fn a_draft_edited_to_a_disallowed_recipient_is_not_sent() {
         Ok(())
     })
     .unwrap();
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(false));
     assert_eq!(
         result_json(&o.result)["blocked_recipients"],
@@ -1857,7 +2155,7 @@ async fn a_draft_edited_to_a_disallowed_recipient_is_not_sent() {
 async fn move_undo_searches_when_the_target_uidvalidity_changed() {
     let f = fx();
     f.state().moves.push_back(Ok(Some((6, 77))));
-    let o = f.svc.move_to(f.msg, None, f.other).await.unwrap();
+    let o = f.svc.move_to(f.msg, None, f.other, &f.g()).await.unwrap();
     let id = f.log("move_email", &o);
     f.db.write(|c| folders::set_state(c, f.other, 60, None, 0))
         .unwrap();

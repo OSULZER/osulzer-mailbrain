@@ -122,7 +122,7 @@ async fn a_forward_with_one_attachment_names_it_in_the_singular() {
     let _src = f.source(Ok(vec![pdf()]));
     let o = f
         .svc
-        .forward(req(&f, &["Chef <chef@firma.at>"], &[], &[]))
+        .forward(req(&f, &["Chef <chef@firma.at>"], &[], &[]), &f.g())
         .await
         .unwrap();
     assert_eq!(
@@ -139,9 +139,9 @@ async fn a_forward_uses_the_account_mail_language_unless_the_agent_chooses() {
         .unwrap();
     let mut r = req(&f, &["chef@firma.at"], &[], &[]);
     r.include_attachments = false;
-    f.svc.forward(r.clone()).await.unwrap();
+    f.svc.forward(r.clone(), &f.g()).await.unwrap();
     r.language = Some(Lang::De);
-    f.svc.forward(r).await.unwrap();
+    f.svc.forward(r, &f.g()).await.unwrap();
     let sends = f.sends();
     let en = text(&sends[0].1);
     assert!(en.contains("Subject: Fwd: Rechnung"), "{en}");
@@ -165,7 +165,10 @@ async fn an_allowed_forward_is_sent_with_the_attachments_and_a_sent_copy() {
     let src = f.with_files();
     let o = f
         .svc
-        .forward(req(&f, &["Chef <chef@firma.at>"], &[], &["me@x.de"]))
+        .forward(
+            req(&f, &["Chef <chef@firma.at>"], &[], &["me@x.de"]),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -216,7 +219,7 @@ async fn gmail_gets_no_sent_append_for_a_forward() {
     let _src = f.with_files();
     let o = f
         .svc
-        .forward(req(&f, &["chef@firma.at"], &[], &[]))
+        .forward(req(&f, &["chef@firma.at"], &[], &[]), &f.g())
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent_copy"], json!("not_needed"));
@@ -232,7 +235,7 @@ async fn a_forward_to_three_recipients_is_logged_as_a_coded_result() {
     let _src = f.with_files();
     let mut r = req(&f, &["a@x.de", "b@x.de"], &["c@x.de"], &[]);
     r.include_attachments = false;
-    let o = f.svc.forward(r).await.unwrap();
+    let o = f.svc.forward(r, &f.g()).await.unwrap();
     let id = f.log("forward_email", &o);
     let stored: String =
         f.db.read(|c| {
@@ -252,7 +255,7 @@ async fn without_attachments_no_file_parts_are_sent_and_nothing_is_fetched() {
     let src = f.with_files();
     let mut r = req(&f, &["me@x.de"], &[], &[]);
     r.include_attachments = false;
-    let o = f.svc.forward(r).await.unwrap();
+    let o = f.svc.forward(r, &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["attachments"], json!(0));
     assert_eq!(o.summary, UiMessage::new(Code::Forwarded).with("n", 1));
     assert!(src.calls().is_empty());
@@ -266,7 +269,7 @@ async fn the_signature_follows_the_choice() {
         .unwrap();
     let mut r = req(&f, &["me@x.de"], &[], &[]);
     r.signature = SignatureChoice::Default;
-    f.svc.forward(r).await.unwrap();
+    f.svc.forward(r, &f.g()).await.unwrap();
     let plain = plain_of(&f.sends()[0].1);
     let sig = plain.find("\n-- \nOlli Text").expect("signature");
     assert!(sig < plain.find("Weitergeleitete Nachricht").unwrap());
@@ -279,7 +282,7 @@ async fn a_forward_draft_keeps_the_language_it_was_composed_in() {
     let mut r = req(&f, &["evil@x.com"], &[], &[]);
     r.include_attachments = false;
     r.language = Some(Lang::En);
-    let o = f.svc.forward(r).await.unwrap();
+    let o = f.svc.forward(r, &f.g()).await.unwrap();
     let id = result_json(&o.result)["draft_id"].as_i64().unwrap();
     assert_eq!(f.draft(id).mail_language, Some(Lang::En));
     // The account language changes afterwards: the draft stays English.
@@ -287,7 +290,7 @@ async fn a_forward_draft_keeps_the_language_it_was_composed_in() {
         .unwrap();
     f.allow("evil@x.com");
     f.state().searches.push_back(Ok(vec![31]));
-    f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     let plain = plain_of(&f.sends()[0].1);
     assert!(
         plain.contains("-------- Forwarded Message --------"),
@@ -304,7 +307,7 @@ async fn a_forward_to_an_outside_address_becomes_a_draft_with_the_attachments() 
     f.state().appends.push_back(Ok(Some((4, 31))));
     let o = f
         .svc
-        .forward(req(&f, &["evil@x.com"], &[], &[]))
+        .forward(req(&f, &["evil@x.com"], &[], &[]), &f.g())
         .await
         .unwrap();
     assert!(f.sends().is_empty(), "nothing may be sent");
@@ -331,7 +334,7 @@ async fn a_forward_to_an_outside_address_becomes_a_draft_with_the_attachments() 
 
     // Sending the saved draft goes through the same gate.
     f.state().searches.push_back(Ok(vec![31]));
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(false));
     assert_eq!(result_json(&o.result)["forwarded_message_id"], json!(f.msg));
     assert!(f.sends().is_empty());
@@ -339,7 +342,7 @@ async fn a_forward_to_an_outside_address_becomes_a_draft_with_the_attachments() 
 
     // Once allowed, it is sent with the attachments fetched again.
     f.allow("evil@x.com");
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true), "{o:?}");
     assert_eq!(result_json(&o.result)["forwarded_message_id"], json!(f.msg));
     assert_eq!(src.calls(), vec![(f.acc, f.msg), (f.acc, f.msg)]);
@@ -364,14 +367,14 @@ async fn sending_a_forward_draft_with_one_attachment_names_it_in_the_singular() 
     f.state().appends.push_back(Ok(Some((4, 31))));
     let o = f
         .svc
-        .forward(req(&f, &["evil@x.com"], &[], &[]))
+        .forward(req(&f, &["evil@x.com"], &[], &[]), &f.g())
         .await
         .unwrap();
     let id = result_json(&o.result)["draft_id"].as_i64().unwrap();
 
     f.allow("evil@x.com");
     f.state().searches.push_back(Ok(vec![31]));
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true), "{o:?}");
     assert_eq!(
         o.summary,
@@ -385,12 +388,10 @@ async fn a_disallowed_bcc_blocks_the_forward() {
     f.allow("@firma.at");
     let o = f
         .svc
-        .forward(req(
-            &f,
-            &["ok@firma.at"],
-            &["chef@firma.at"],
-            &["spy@evil.com"],
-        ))
+        .forward(
+            req(&f, &["ok@firma.at"], &["chef@firma.at"], &["spy@evil.com"]),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert!(f.sends().is_empty());
@@ -407,12 +408,10 @@ async fn a_display_name_trick_is_judged_by_the_real_address_for_forwards() {
     f.allow("buchhaltung@firma.at");
     let o = f
         .svc
-        .forward(req(
-            &f,
-            &["\"buchhaltung@firma.at\" <evil@x.com>"],
-            &[],
-            &[],
-        ))
+        .forward(
+            req(&f, &["\"buchhaltung@firma.at\" <evil@x.com>"], &[], &[]),
+            &f.g(),
+        )
         .await
         .unwrap();
     assert!(f.sends().is_empty());
@@ -428,14 +427,18 @@ async fn level_2_is_refused_without_fetching_or_connecting() {
     let src = f.with_files();
     f.level(2);
     assert_eq!(
-        f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await,
+        f.svc.forward(req(&f, &["me@x.de"], &[], &[]), &f.g()).await,
         Err(ActionRefusal::Permission { needed: 3, have: 2 })
     );
     assert!(src.calls().is_empty());
     assert_eq!(f.state().connects, 0);
     assert!(f.sends().is_empty());
     f.level(3);
-    assert!(f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await.is_ok());
+    assert!(f
+        .svc
+        .forward(req(&f, &["me@x.de"], &[], &[]), &f.g())
+        .await
+        .is_ok());
 }
 
 #[tokio::test]
@@ -443,7 +446,7 @@ async fn an_unknown_message_is_not_found() {
     let f = fx();
     let mut r = req(&f, &["me@x.de"], &[], &[]);
     r.message_id = 9999;
-    assert_eq!(f.svc.forward(r).await, Err(ActionRefusal::NotFound));
+    assert_eq!(f.svc.forward(r, &f.g()).await, Err(ActionRefusal::NotFound));
 }
 
 // ------------------------------------------- review focus 2: vanished or too large
@@ -454,7 +457,7 @@ async fn too_large_by_estimate_is_refused_without_fetching() {
     // base64: 34_000_000 encoded bytes are about 25.5 MB decoded, over the 18 MB limit.
     f.attach("2", "video.mp4", "video/mp4", Some("base64"), 34_000_000);
     let src = f.source(Ok(vec![pdf()]));
-    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await;
+    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[]), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::TooLarge { draft: false }));
     assert!(src.calls().is_empty());
     assert!(f.sends().is_empty());
@@ -488,7 +491,7 @@ async fn an_smtp_size_rejection_refuses_the_forward_as_too_large() {
         .lock()
         .unwrap()
         .push_back(Err(ActionError::TooLarge("552 5.3.4 too big".into())));
-    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await;
+    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[]), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::MessageTooLarge));
     assert_eq!(
         ActionRefusal::MessageTooLarge.to_string(),
@@ -506,7 +509,7 @@ async fn too_large_after_fetching_is_refused() {
     f.attach("2", "a.bin", "application/octet-stream", None, 100);
     let big = vec![0u8; FORWARD_MAX_BYTES as usize + 1];
     let src = f.source(Ok(vec![file("a.bin", "application/octet-stream", &big)]));
-    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await;
+    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[]), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::TooLarge { draft: false }));
     assert_eq!(src.calls(), vec![(f.acc, f.msg)]);
     assert!(f.sends().is_empty());
@@ -518,7 +521,7 @@ async fn one_vanished_attachment_refuses_the_whole_forward() {
     let f = fx();
     f.attach("2", "rechnung.pdf", "application/pdf", None, 40);
     let _src = f.source(Err(ActionRefusal::Gone));
-    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await;
+    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[]), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::Gone));
     assert!(f.sends().is_empty());
     assert!(f.state().appended.is_empty(), "no draft either");
@@ -530,7 +533,7 @@ async fn fewer_files_than_attachments_are_refused() {
     f.attach("2", "rechnung.pdf", "application/pdf", None, 40);
     f.attach("3", "notiz.txt", "text/plain", None, 10);
     let _src = f.source(Ok(vec![pdf()]));
-    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await;
+    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[]), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::AttachmentNotFetched));
     assert!(f.sends().is_empty());
 }
@@ -543,7 +546,7 @@ async fn an_inline_image_is_not_forwarded() {
     let src = f.source(Ok(vec![]));
     let o = f
         .svc
-        .forward(req(&f, &["me@x.de"], &[], &[]))
+        .forward(req(&f, &["me@x.de"], &[], &[]), &f.g())
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["attachments"], json!(0));
@@ -560,7 +563,7 @@ async fn skipped_inline_images_are_counted_next_to_the_forwarded_files() {
     f.attach("5", "banner.gif", "image/gif", Some("base64"), 900);
     let o = f
         .svc
-        .forward(req(&f, &["me@x.de"], &[], &[]))
+        .forward(req(&f, &["me@x.de"], &[], &[]), &f.g())
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["attachments"], json!(2));
@@ -572,18 +575,18 @@ async fn skipped_inline_images_are_counted_next_to_the_forwarded_files() {
 async fn without_a_source_a_forward_with_attachments_fails_without_it_works() {
     let f = fx();
     f.attach("2", "rechnung.pdf", "application/pdf", None, 40);
-    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await;
+    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[]), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::AttachmentsUnavailable));
     assert!(f.sends().is_empty());
     let mut r = req(&f, &["me@x.de"], &[], &[]);
     r.include_attachments = false;
-    assert!(f.svc.forward(r).await.is_ok());
+    assert!(f.svc.forward(r, &f.g()).await.is_ok());
 
     // A mail without attachments needs no source.
     let f = fx();
     let o = f
         .svc
-        .forward(req(&f, &["me@x.de"], &[], &[]))
+        .forward(req(&f, &["me@x.de"], &[], &[]), &f.g())
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["attachments"], json!(0));
@@ -592,7 +595,7 @@ async fn without_a_source_a_forward_with_attachments_fails_without_it_works() {
     let f = fx();
     f.attach("2", "rechnung.pdf", "application/pdf", None, 40);
     drop(f.source(Ok(vec![pdf()])));
-    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[])).await;
+    let r = f.svc.forward(req(&f, &["me@x.de"], &[], &[]), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::AttachmentsUnavailable));
 }
 
@@ -602,7 +605,7 @@ async fn saved_forward_draft(f: &Fx) -> (i64, Arc<FakeAttachmentSource>) {
     f.state().appends.push_back(Ok(Some((4, 31))));
     let o = f
         .svc
-        .forward(req(f, &["evil@x.com"], &[], &[]))
+        .forward(req(f, &["evil@x.com"], &[], &[]), &f.g())
         .await
         .unwrap();
     f.allow("evil@x.com");
@@ -617,7 +620,7 @@ async fn a_draft_whose_original_was_deleted_is_gone_and_stays() {
     f.delete_original();
     assert_eq!(f.draft(id).forward_of, None);
     assert_eq!(
-        f.svc.send(SendRequest::DraftId(id)).await,
+        f.svc.send(SendRequest::DraftId(id), &f.g()).await,
         Err(ActionRefusal::Gone)
     );
     assert!(f.sends().is_empty());
@@ -631,7 +634,7 @@ async fn a_draft_whose_attachment_vanished_is_gone_and_stays() {
     let (id, src) = saved_forward_draft(&f).await;
     *src.result.lock().unwrap() = Err(ActionRefusal::Gone);
     assert_eq!(
-        f.svc.send(SendRequest::DraftId(id)).await,
+        f.svc.send(SendRequest::DraftId(id), &f.g()).await,
         Err(ActionRefusal::Gone)
     );
     assert!(f.sends().is_empty());
@@ -645,12 +648,12 @@ async fn a_draft_without_attachments_does_not_fetch() {
     f.state().appends.push_back(Ok(Some((4, 31))));
     let mut r = req(&f, &["evil@x.com"], &[], &[]);
     r.include_attachments = false;
-    let o = f.svc.forward(r).await.unwrap();
+    let o = f.svc.forward(r, &f.g()).await.unwrap();
     let id = result_json(&o.result)["draft_id"].as_i64().unwrap();
     assert!(!f.draft(id).forward_attachments);
     f.allow("evil@x.com");
     f.state().searches.push_back(Ok(vec![31]));
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(true));
     assert!(src.calls().is_empty());
     assert!(files_in(&f.sends()[0].1).is_empty());
@@ -662,14 +665,14 @@ async fn a_draft_forwarded_without_attachments_whose_original_was_deleted_is_gon
     f.state().appends.push_back(Ok(Some((4, 31))));
     let mut r = req(&f, &["evil@x.com"], &[], &[]);
     r.include_attachments = false;
-    let o = f.svc.forward(r).await.unwrap();
+    let o = f.svc.forward(r, &f.g()).await.unwrap();
     let id = result_json(&o.result)["draft_id"].as_i64().unwrap();
     assert!(f.draft(id).is_forward);
     f.allow("evil@x.com");
     f.state().searches.push_back(Ok(vec![31]));
     f.delete_original();
     assert_eq!(
-        f.svc.send(SendRequest::DraftId(id)).await,
+        f.svc.send(SendRequest::DraftId(id), &f.g()).await,
         Err(ActionRefusal::Gone)
     );
     assert!(f.sends().is_empty());
@@ -683,13 +686,13 @@ async fn a_blocked_stored_forward_draft_fetches_nothing_even_without_a_source() 
     f.state().appends.push_back(Ok(Some((4, 31))));
     let o = f
         .svc
-        .forward(req(&f, &["evil@x.com"], &[], &[]))
+        .forward(req(&f, &["evil@x.com"], &[], &[]), &f.g())
         .await
         .unwrap();
     let id = result_json(&o.result)["draft_id"].as_i64().unwrap();
     assert_eq!(src.calls().len(), 1);
     drop(src);
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
     assert_eq!(result_json(&o.result)["sent"], json!(false));
     assert_eq!(
         result_json(&o.result)["blocked_recipients"],
@@ -704,7 +707,7 @@ async fn too_large_on_a_draft_send_says_not_sent() {
     let (id, src) = saved_forward_draft(&f).await;
     let big = vec![0u8; FORWARD_MAX_BYTES as usize + 1];
     *src.result.lock().unwrap() = Ok(vec![file("a.bin", "application/octet-stream", &big), txt()]);
-    let r = f.svc.send(SendRequest::DraftId(id)).await;
+    let r = f.svc.send(SendRequest::DraftId(id), &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::TooLarge { draft: true }));
     let e = r.unwrap_err();
     assert_eq!(e.message().code, Code::RefusalTooLargeSend);
@@ -758,7 +761,7 @@ async fn a_forward_without_the_original_text_is_refused_before_anything_happens(
         f.without_text(attempts);
         // allowed and blocked recipients alike: nothing sent, no draft appended
         for to in ["me@x.de", "evil@x.com"] {
-            let r = f.svc.forward(req(&f, &[to], &[], &[])).await;
+            let r = f.svc.forward(req(&f, &[to], &[], &[]), &f.g()).await;
             assert_eq!(r, Err(expected.clone()), "{attempts:?} {to}");
         }
         assert!(src.calls().is_empty(), "nothing fetched");
@@ -797,7 +800,7 @@ async fn a_stored_forward_draft_without_the_original_text_is_refused_and_kept() 
         f.without_text(attempts);
         let appended = f.state().appended.len();
         assert_eq!(
-            f.svc.send(SendRequest::DraftId(id)).await,
+            f.svc.send(SendRequest::DraftId(id), &f.g()).await,
             Err(expected),
             "{attempts:?}"
         );

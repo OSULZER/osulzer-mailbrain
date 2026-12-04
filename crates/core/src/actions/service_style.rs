@@ -16,9 +16,10 @@ impl ActionService {
         account_id: i64,
         register: Register,
         text: String,
+        grants: &Grants,
     ) -> Result<ActionOutcome, ActionRefusal> {
+        self.account(account_id, 2, grants).await?;
         let guard = self.lock(account_id).await;
-        self.account(account_id, 2).await?;
 
         let text = text.trim().to_string();
         if text.is_empty() {

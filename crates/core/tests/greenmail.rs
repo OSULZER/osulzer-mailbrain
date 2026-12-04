@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use lettre::address::Envelope;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use mail_parser::MimeHeaders;
+use mailbrain_core::access::Grants;
 use mailbrain_core::actions::imap_actions::{connect_actions, ActionError, ImapActions};
 use mailbrain_core::actions::testing::result_json;
 use mailbrain_core::db::accounts::{self, ImapSecurity, NewAccount};
@@ -693,7 +694,10 @@ async fn e2e_create_draft_lands_in_drafts() {
     f.sign();
     let o = f
         .svc
-        .create_draft(f.mail(&["someone@example.org"], "Entwurf Ä"))
+        .create_draft(
+            f.mail(&["someone@example.org"], "Entwurf Ä"),
+            &Grants::Unrestricted,
+        )
         .await
         .unwrap();
     let id = o.result["draft_id"].as_i64().expect("draft id");
@@ -732,7 +736,10 @@ async fn e2e_send_to_allowed_recipient_delivers_and_files_sent_copy() {
 
     let o = f
         .svc
-        .send(SendRequest::New(f.mail(&[&rcpt], "Rechnung März")))
+        .send(
+            SendRequest::New(f.mail(&[&rcpt], "Rechnung März")),
+            &Grants::Unrestricted,
+        )
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent"], true, "{:?}", o.result);
@@ -769,9 +776,10 @@ async fn e2e_send_to_disallowed_recipient_saves_draft_only() {
 
     let o = f
         .svc
-        .send(SendRequest::New(
-            f.mail(&[&allowed, &stranger], "Vertraulich"),
-        ))
+        .send(
+            SendRequest::New(f.mail(&[&allowed, &stranger], "Vertraulich")),
+            &Grants::Unrestricted,
+        )
         .await
         .unwrap();
     assert_ne!(result_json(&o.result)["sent"], true, "{:?}", o.result);
@@ -796,13 +804,17 @@ async fn e2e_send_saved_draft_removes_it_from_drafts() {
     f.allow(&rcpt);
     let o = f
         .svc
-        .create_draft(f.mail(&[&rcpt], "Aus Entwurf"))
+        .create_draft(f.mail(&[&rcpt], "Aus Entwurf"), &Grants::Unrestricted)
         .await
         .unwrap();
     let id = o.result["draft_id"].as_i64().unwrap();
     assert_eq!(write::subjects(&f.user, "Drafts").await, ["Aus Entwurf"]);
 
-    let o = f.svc.send(SendRequest::DraftId(id)).await.unwrap();
+    let o = f
+        .svc
+        .send(SendRequest::DraftId(id), &Grants::Unrestricted)
+        .await
+        .unwrap();
     assert_eq!(result_json(&o.result)["sent"], true, "{:?}", o.result);
     assert!(write::subjects(&f.user, "Drafts").await.is_empty());
     assert_eq!(write::subjects(&f.user, "Sent").await, ["Aus Entwurf"]);
@@ -818,7 +830,10 @@ async fn e2e_level_below_needed_changes_nothing() {
     let acc = f.acc;
     f.db.write(|c| accounts::set_permission_level(c, acc, 2))
         .unwrap();
-    let r = f.svc.archive(f.inbox_message(), None).await;
+    let r = f
+        .svc
+        .archive(f.inbox_message(), None, &Grants::Unrestricted)
+        .await;
     assert!(matches!(r, Err(ActionRefusal::Permission { .. })), "{r:?}");
     assert_eq!(write::subjects(&f.user, "Archive").await.len(), 0);
     assert_eq!(write::subjects(&f.user, "INBOX").await.len(), 1);
@@ -832,7 +847,11 @@ async fn e2e_move_archive_trash_and_undo() {
     let subject = "Grüße aus Köln";
 
     // Archive, then undo.
-    let o = f.svc.archive(msg, None).await.unwrap();
+    let o = f
+        .svc
+        .archive(msg, None, &Grants::Unrestricted)
+        .await
+        .unwrap();
     assert_eq!(write::subjects(&f.user, "INBOX").await.len(), 0);
     assert_eq!(write::subjects(&f.user, "Archive").await, [subject]);
     let locs = f.locations(msg);
@@ -845,7 +864,7 @@ async fn e2e_move_archive_trash_and_undo() {
     assert_eq!(f.locations(msg)[0].0, "INBOX");
 
     // Trash, then undo.
-    let o = f.svc.trash(msg, None).await.unwrap();
+    let o = f.svc.trash(msg, None, &Grants::Unrestricted).await.unwrap();
     assert_eq!(write::subjects(&f.user, "Trash").await, [subject]);
     assert_eq!(write::subjects(&f.user, "INBOX").await.len(), 0);
     let id = f.log("delete_email", &o);
@@ -855,7 +874,11 @@ async fn e2e_move_archive_trash_and_undo() {
 
     // Move to a folder by id, then undo.
     let target = f.folder_id("Sent");
-    let o = f.svc.move_to(msg, None, target).await.unwrap();
+    let o = f
+        .svc
+        .move_to(msg, None, target, &Grants::Unrestricted)
+        .await
+        .unwrap();
     assert_eq!(write::subjects(&f.user, "Sent").await, [subject]);
     let id = f.log("move_email", &o);
     f.svc.undo(id, write::now_secs()).await.unwrap();
@@ -868,11 +891,18 @@ async fn e2e_move_archive_trash_and_undo() {
 async fn e2e_undo_after_mail_moved_again_is_refused() {
     let f = write::setup().await;
     let msg = f.inbox_message();
-    let o = f.svc.archive(msg, None).await.unwrap();
+    let o = f
+        .svc
+        .archive(msg, None, &Grants::Unrestricted)
+        .await
+        .unwrap();
     let id = f.log("archive_email", &o);
     // Someone else (here: us) moves it on.
     let trash = f.folder_id("Trash");
-    f.svc.move_to(msg, None, trash).await.unwrap();
+    f.svc
+        .move_to(msg, None, trash, &Grants::Unrestricted)
+        .await
+        .unwrap();
     let r = f.svc.undo(id, write::now_secs()).await;
     assert!(r.is_err(), "{r:?}");
     assert_eq!(write::subjects(&f.user, "Trash").await.len(), 1);
@@ -886,7 +916,11 @@ async fn e2e_flags_and_undo() {
     let msg = f.inbox_message();
     let has = |flags: &[String], n: &str| flags.iter().any(|x| x == n);
 
-    let o = f.svc.set_flags(msg, Some(true), Some(true)).await.unwrap();
+    let o = f
+        .svc
+        .set_flags(msg, Some(true), Some(true), &Grants::Unrestricted)
+        .await
+        .unwrap();
     let server = write::server_headers(&f.user, "INBOX").await;
     assert!(
         has(&server[0].flags, "\\Seen") && has(&server[0].flags, "\\Flagged"),
@@ -917,7 +951,7 @@ async fn e2e_flags_and_undo() {
 async fn e2e_trash_survives_a_sync_and_undo_still_works() {
     let f = write::setup().await;
     let msg = f.inbox_message();
-    let o = f.svc.trash(msg, None).await.unwrap();
+    let o = f.svc.trash(msg, None, &Grants::Unrestricted).await.unwrap();
     let id = f.log("delete_email", &o);
 
     // A sync in between: the trash folder is examined but its mails are not stored.
@@ -1011,7 +1045,10 @@ async fn e2e_signature_image_is_sent_inline_and_kept_in_drafts() {
 
     let o = f
         .svc
-        .send(SendRequest::New(f.mail(&[&rcpt], "Mit Logo")))
+        .send(
+            SendRequest::New(f.mail(&[&rcpt], "Mit Logo")),
+            &Grants::Unrestricted,
+        )
         .await
         .unwrap();
     assert_eq!(result_json(&o.result)["sent"], true, "{:?}", o.result);
@@ -1020,7 +1057,10 @@ async fn e2e_signature_image_is_sent_inline_and_kept_in_drafts() {
     assert_inline_logo(&got[1]);
 
     f.svc
-        .create_draft(f.mail(&["someone@example.org"], "Entwurf mit Logo"))
+        .create_draft(
+            f.mail(&["someone@example.org"], "Entwurf mit Logo"),
+            &Grants::Unrestricted,
+        )
         .await
         .unwrap();
     let drafts = raw_messages(&f.user, "Drafts").await;
@@ -1272,16 +1312,22 @@ mod attachments_e2e {
         let svc = AttachmentService::new(db.clone(), actions, cache, Arc::new(move || sd.clone()));
 
         let docx_id = status("Vertrag.docx").0;
-        let t = svc.get_text(docx_id, 0, 10_000).await.unwrap();
+        let t = svc
+            .get_text(docx_id, 0, 10_000, &Grants::Unrestricted)
+            .await
+            .unwrap();
         assert!(t.text.unwrap().contains("Vertragsentwurf Hallo Welt"));
 
         // The 5 MB file went through a real IMAP literal and was stored (capped at 1 MiB).
         let big_id = status("gross.txt").0;
-        let t = svc.get_text(big_id, 0, 100).await.unwrap();
+        let t = svc
+            .get_text(big_id, 0, 100, &Grants::Unrestricted)
+            .await
+            .unwrap();
         assert!(t.total_chars >= 1_000_000, "{}", t.total_chars);
 
         let pdf_id = status("Beleg.pdf").0;
-        let p = svc.save(pdf_id).await.unwrap().path;
+        let p = svc.save(pdf_id, &Grants::Unrestricted).await.unwrap().path;
         assert!(
             p.starts_with(std::path::absolute(&save_dir).unwrap()),
             "{p:?}"
@@ -1291,10 +1337,10 @@ mod attachments_e2e {
         // The mail moves on the server without a sync cycle: found again via Message-ID.
         move_all(&user, "Moved").await;
         let png_id = status("logo.png").0;
-        let p2 = svc.save(png_id).await.unwrap().path;
+        let p2 = svc.save(png_id, &Grants::Unrestricted).await.unwrap().path;
         assert_eq!(std::fs::read(&p2).unwrap(), png);
         // The pdf is cached by now and saves again under a new name, never overwriting.
-        let p3 = svc.save(pdf_id).await.unwrap().path;
+        let p3 = svc.save(pdf_id, &Grants::Unrestricted).await.unwrap().path;
         assert_ne!(p3, p);
         assert_eq!(std::fs::read(&p3).unwrap(), pdf_bytes);
     }
@@ -1458,7 +1504,10 @@ mod automation_e2e {
         };
 
         // 2. Allowed recipient: delivered with the PDF, and a Sent copy.
-        let o = actions.forward(fwd(&allowed)).await.unwrap();
+        let o = actions
+            .forward(fwd(&allowed), &Grants::Unrestricted)
+            .await
+            .unwrap();
         assert_eq!(result_json(&o.result)["sent"], true, "{:?}", o.result);
         assert_eq!(result_json(&o.result)["attachments"], 1, "{:?}", o.result);
         let got = raw_messages(&allowed, "INBOX").await;
@@ -1473,7 +1522,10 @@ mod automation_e2e {
         assert_has_pdf(&sent[0]);
 
         // 3. Disallowed recipient: only a draft (with the PDF).
-        let o = actions.forward(fwd(&stranger)).await.unwrap();
+        let o = actions
+            .forward(fwd(&stranger), &Grants::Unrestricted)
+            .await
+            .unwrap();
         assert_ne!(result_json(&o.result)["sent"], true, "{:?}", o.result);
         let draft_id = result_json(&o.result)["draft_id"]
             .as_i64()
@@ -1499,7 +1551,10 @@ mod automation_e2e {
 
         // The user allows the recipient; sending the draft delivers it with the PDF.
         db.write(|c| recipients::add(c, acc, &stranger, 1)).unwrap();
-        let o = actions.send(SendRequest::DraftId(draft_id)).await.unwrap();
+        let o = actions
+            .send(SendRequest::DraftId(draft_id), &Grants::Unrestricted)
+            .await
+            .unwrap();
         assert_eq!(result_json(&o.result)["sent"], true, "{:?}", o.result);
         let got = raw_messages(&stranger, "INBOX").await;
         assert_eq!(got.len(), 2, "original plus the sent draft");
@@ -1509,7 +1564,13 @@ mod automation_e2e {
         // 4. Processed mark with the server keyword.
         assert_eq!(unprocessed(&db), 1);
         let o = actions
-            .mark_processed(mid, Some("weitergeleitet".into()), true, "agent")
+            .mark_processed(
+                mid,
+                Some("weitergeleitet".into()),
+                true,
+                "agent",
+                &Grants::Unrestricted,
+            )
             .await
             .unwrap();
         let kw = result_json(&o.result)["server_keyword"]

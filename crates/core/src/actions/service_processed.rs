@@ -35,14 +35,15 @@ impl ActionService {
         note: Option<String>,
         processed: bool,
         client_name: &str,
+        grants: &Grants,
     ) -> Result<ActionOutcome<Processed>, ActionRefusal> {
         let note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         if note.is_some() && !processed {
             return Err(ActionRefusal::NoteWithoutMark);
         }
-        let account_id = self.account_of(message_id, None, None).await?;
+        let account_id = self.account_of(message_id, None, None, 1, grants).await?;
         let _guard = self.lock(account_id).await;
-        let account = self.account(account_id, 1).await?;
+        let account = self.account(account_id, 1, grants).await?;
 
         let client = client_name.to_string();
         let now = unix_now();

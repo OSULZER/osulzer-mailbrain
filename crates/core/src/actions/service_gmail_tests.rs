@@ -38,7 +38,7 @@ async fn gmail_archive_moves_inbox_to_all_mail_and_keeps_one_all_mail_location()
     let (f, _) = fx_gmail();
     // Gmail answers the move with the UID the mail already has in All Mail.
     f.state().moves.push_back(Ok(Some((2, 500))));
-    let o = f.svc.archive(f.msg, None).await.unwrap();
+    let o = f.svc.archive(f.msg, None, &f.g()).await.unwrap();
     assert_eq!(f.calls(), vec![format!("move INBOX 1 10 -> {ALL_MAIL}")]);
     assert_eq!(
         f.locations(),
@@ -52,7 +52,7 @@ async fn gmail_archive_moves_inbox_to_all_mail_and_keeps_one_all_mail_location()
 
     // Without a reported UID the existing All Mail location stays as it was.
     let (f, _) = fx_gmail();
-    let o = f.svc.archive(f.msg, None).await.unwrap();
+    let o = f.svc.archive(f.msg, None, &f.g()).await.unwrap();
     assert_eq!(f.locations(), vec![(f.archive, 500, vec![])]);
     assert_eq!(o.undo.unwrap()["from_folder_id"], json!(f.inbox));
 }
@@ -61,7 +61,7 @@ async fn gmail_archive_moves_inbox_to_all_mail_and_keeps_one_all_mail_location()
 async fn undo_of_a_gmail_archive_moves_back_to_inbox_and_all_mail_stays() {
     let (f, _) = fx_gmail();
     f.state().moves.push_back(Ok(Some((2, 500))));
-    let o = f.svc.archive(f.msg, None).await.unwrap();
+    let o = f.svc.archive(f.msg, None, &f.g()).await.unwrap();
     let id = f.log("archive_email", &o);
     f.state().moves.push_back(Ok(Some((1, 12))));
     let r = f.svc.undo(id, now_ts()).await.unwrap();
@@ -89,7 +89,7 @@ async fn gmail_moves_out_of_all_mail_keep_it_there_except_into_the_trash() {
     let (f, _) = fx_gmail();
     f.state().moves.push_back(Ok(Some((6, 30))));
     f.svc
-        .move_to(f.msg, Some(f.archive), f.other)
+        .move_to(f.msg, Some(f.archive), f.other, &f.g())
         .await
         .unwrap();
     assert_eq!(
@@ -103,14 +103,14 @@ async fn gmail_moves_out_of_all_mail_keep_it_there_except_into_the_trash() {
 
     // The trash takes the mail out of All Mail too.
     let (f, _) = fx_gmail();
-    f.svc.trash(f.msg, Some(f.archive)).await.unwrap();
+    f.svc.trash(f.msg, Some(f.archive), &f.g()).await.unwrap();
     assert_eq!(f.locations(), vec![(f.inbox, 10, flags(&["\\Answered"]))]);
 
     // Another server's archive is an ordinary folder: the location moves.
     let f = fx();
     f.add_location(f.archive, 500);
     f.svc
-        .move_to(f.msg, Some(f.archive), f.other)
+        .move_to(f.msg, Some(f.archive), f.other, &f.g())
         .await
         .unwrap();
     assert_eq!(f.locations(), vec![(f.inbox, 10, flags(&["\\Answered"]))]);
@@ -119,7 +119,7 @@ async fn gmail_moves_out_of_all_mail_keep_it_there_except_into_the_trash() {
 #[tokio::test]
 async fn a_gmail_view_is_refused_as_a_target() {
     let (f, view) = fx_gmail();
-    let r = f.svc.move_to(f.msg, None, view).await;
+    let r = f.svc.move_to(f.msg, None, view, &f.g()).await;
     assert_eq!(r, Err(ActionRefusal::ViewFolder));
     let refusal = r.unwrap_err();
     assert_eq!(
@@ -135,7 +135,7 @@ async fn a_gmail_view_is_refused_as_a_target() {
     })
     .unwrap();
     assert_eq!(
-        f.svc.archive(f.msg, None).await,
+        f.svc.archive(f.msg, None, &f.g()).await,
         Err(ActionRefusal::ViewFolder)
     );
     assert_eq!(f.state().connects, 0, "nothing reaches the server");

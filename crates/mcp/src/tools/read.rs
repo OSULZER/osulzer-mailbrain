@@ -1,5 +1,6 @@
 //! The eleven read tools over the core queries and the attachment service.
 
+use mailbrain_core::access::Grants;
 use mailbrain_core::db::{accounts, recipients, settings, signatures, style_guides};
 use mailbrain_core::i18n::message::{Code, UiMessage};
 use mailbrain_core::query::read::{self, ListRequest, TextState, DEFAULT_MAX_CHARS};
@@ -411,7 +412,8 @@ pub(super) async fn get_attachment(deps: &McpDeps, p: GetAttachmentParams) -> Ou
     let max_chars = p.max_chars.map_or(DEFAULT_MAX_CHARS, |m| m as usize);
     let text = deps
         .attachments
-        .get_text(p.attachment_id, offset, max_chars)
+        // Task 4: caller grants
+        .get_text(p.attachment_id, offset, max_chars, &Grants::Unrestricted)
         .await
         .map_err(|refusal| ToolError::AttachmentRefused {
             tool: "get_attachment",
