@@ -29,7 +29,7 @@ async function mount(info: BuildInfo | Error) {
 
 test('warns when a dev build has the release identity', async () => {
   const { host } = await mount({ dev: true, release_identity: true });
-  expect(host.textContent).toBe('Dev-Build mit der Release-Identität – bitte mit pnpm app:dev starten');
+  expect(host.textContent).toBe('Dev-Build mit der Release-Identität, bitte mit pnpm app:dev starten');
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   setLanguage('en');
   expect(host.textContent).toBe('Dev build with the release identity — start it with pnpm app:dev');

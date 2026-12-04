@@ -54,7 +54,7 @@ describe('i18n', () => {
         params: { reason: { code: 'refusal_no_folder', params: { role: 'drafts' } } },
       };
       expect(messageText(m)).toBe(
-        'Nicht gesendet: Empfänger nicht erlaubt – Entwurf konnte nicht gespeichert werden: Das Konto hat keinen Ordner „Entwürfe“.',
+        'Nicht gesendet: Empfänger nicht erlaubt. Der Entwurf konnte nicht gespeichert werden: Das Konto hat keinen Ordner „Entwürfe“.',
       );
       setLanguage('en');
       expect(messageText(m)).toBe(

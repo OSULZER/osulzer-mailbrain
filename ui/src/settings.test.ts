@@ -732,7 +732,7 @@ test('folders: detected folder or hint per role; the account folders to choose f
   // The trash folder is offered only for the trash.
   expect(options(trash).map((o) => o[1])).toContain('Trash');
   const text = root.querySelector('.folder-roles')!.textContent!;
-  expect(text).toContain('Kein Ordner gefunden – bitte auswählen');
+  expect(text).toContain('Kein Ordner gefunden, bitte auswählen');
   expect(text).toContain('Erkannt: INBOX.Archiv');
   expect(text).toContain('Erkannt: INBOX.Sent');
 });
@@ -751,7 +751,7 @@ test('folders: a choice saves at once; Automatisch erkennen clears it', async ()
   await settle();
   expect(api.setFolderRole).toHaveBeenLastCalledWith(7, 'trash', null);
   expect(byLabel<HTMLSelectElement>(root, 'Papierkorb').value).toBe('');
-  expect(root.querySelector('.folder-roles')!.textContent).toContain('Kein Ordner gefunden – bitte auswählen');
+  expect(root.querySelector('.folder-roles')!.textContent).toContain('Kein Ordner gefunden, bitte auswählen');
 });
 
 test('folders: a refused choice shows the error and the saved choice again', async () => {
