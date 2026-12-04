@@ -19,8 +19,8 @@ Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, mac
 - **MCP-Server für Agents:** 22 Werkzeuge, um Mails, Unterhaltungen und Anhänge zu suchen, aufzulisten
   und zu lesen, Entwürfe und Antworten anzulegen, zu senden, mit Anhängen weiterzuleiten, zu
   verschieben, zu archivieren, in den Papierkorb zu legen, zu markieren und als bearbeitet zu vermerken
-- **Rechte-Stufen je Konto** (nur lesen, Entwürfe, voll) und eine Liste **erlaubter Empfänger**:
-  An andere senden Agents nie
+- **Rechte-Stufen je Agent und Konto** (kein Zugriff, nur lesen, Entwürfe, voll) und eine Liste
+  **erlaubter Empfänger**: An andere senden Agents nie
 - **Aktivitätsprotokoll** mit dem Namen des Agents bei jedem Aufruf; Verschieben, Archivieren,
   Papierkorb und Markierungen lassen sich 7 Tage lang rückgängig machen
 - **Schreibstil:** je Konto eine formelle und eine persönliche Schreibanleitung aus deinen gesendeten
@@ -121,11 +121,17 @@ Kontoseite **Bearbeitet-Markierung**), damit der Agent nicht den ganzen Posteing
 
 ## Rechte-Stufen und erlaubte Empfänger
 
-Einstellbar je Konto unter **Einstellungen → Rechte & Empfänger**. Neue Konten starten auf Stufe 1;
-eine höhere Stufe muss man bestätigen. Die Stufe wird bei jedem Aufruf geprüft.
+Jeder Agent hat für jedes Konto seine eigene Stufe. So kann ein „Second Brain“-Agent ein Postfach nur
+lesen, während ein Schreib-Agent im selben Postfach Entwürfe anlegen darf. Neue Agents starten ohne
+Zugriff, und ein Postfach ohne Freigabe ist für den Agent unsichtbar. Die Stufen stellst du beim
+Hinzufügen eines Agents ein, später auf der Seite **Agents** oder je Konto unter **Einstellungen →
+Rechte & Empfänger**; eine höhere Stufe muss man bestätigen. Die Stufe wird bei jedem Aufruf geprüft.
+Beim Update von einer älteren Version behält jeder Agent die Stufe, die sein Konto vorher hatte, damit
+bestehende Einrichtungen weiter funktionieren.
 
 | Stufe | Agents dürfen |
 |---|---|
+| 0 Kein Zugriff | nichts; das Konto erscheint für den Agent nicht |
 | 1 Nur lesen | Mails, Unterhaltungen und Anhangstext suchen und lesen, Anweisungen und Stilproben lesen, Mails als bearbeitet markieren |
 | 2 Entwürfe anlegen | zusätzlich Entwürfe und Antwortentwürfe anlegen, Anhänge in einen Ordner speichern, Schreibanleitungen speichern |
 | 3 Voll: senden, verschieben, markieren, Papierkorb | zusätzlich senden, weiterleiten, verschieben, archivieren, in den Papierkorb legen, gelesen und markiert setzen |

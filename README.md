@@ -17,8 +17,8 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
   model), text from PDF, Word, Excel, PowerPoint and text files, newest mail first
 - **MCP server for agents:** 22 tools to search, list, read mails, threads and attachments, create
   drafts and replies, send, forward with attachments, move, archive, trash, flag and mark as processed
-- **Permission levels per account** (read only, drafts, full) and a list of **allowed recipients**:
-  agents never send to anyone else
+- **Permission levels per agent and account** (no access, read only, drafts, full) and a list of
+  **allowed recipients**: agents never send to anyone else
 - **Activity log** with the agent's name for every call; moves, archiving, trash and flags can be
   undone for 7 days
 - **Writing style:** a formal and an informal style guide per account, built from your sent mail, so
@@ -116,11 +116,16 @@ flag**) so the agent does not work through your whole inbox.
 
 ## Permission levels and allowed recipients
 
-Set per account under **Settings → Permissions & recipients**. New accounts start at level 1; raising
-it needs a confirmation. The level is checked on every call.
+Each agent has its own level for every account. For example, a "second brain" agent may only read a
+mailbox while a writing agent may create drafts in the same one. New agents start with no access, and
+a mailbox without a grant is invisible to that agent. Set the levels when you add an agent, later on the
+**Agents** page, or per account under **Settings → Permissions & recipients**; raising a level needs a
+confirmation. The level is checked on every call. When you update from an older version, each agent
+keeps the level its account had before, so existing setups keep working.
 
 | Level | Agents may |
 |---|---|
+| 0 No access | nothing; the account does not show up for the agent |
 | 1 Read only | search and read mails, threads and attachment text, read instructions and style samples, mark mails as processed |
 | 2 Create drafts | also create drafts and reply drafts, save attachments to a folder, save style guides |
 | 3 Full: send, move, flag, trash | also send, forward, move, archive, move to trash, set read and flagged |
