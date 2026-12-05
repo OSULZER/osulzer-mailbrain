@@ -51,6 +51,8 @@ pub struct AccountSettings {
     pub instructions: Option<String>,
     /// Also set the IMAP keyword `$Bearbeitet` on the server when a mail is marked processed.
     pub processed_keyword: bool,
+    /// The IMAP keyword put on agent drafts and agent Sent copies; `None`: none.
+    pub agent_keyword: Option<String>,
     /// The language of the texts Mailbrain adds to outgoing mail (quote line, forward header);
     /// `None`: like the UI language.
     pub mail_language: Option<Lang>,
@@ -135,6 +137,7 @@ pub(super) fn account_settings(db: &Db, account_id: i64) -> Result<AccountSettin
                 .collect::<Result<_, Error>>()?,
             instructions: a.instructions,
             processed_keyword: a.processed_keyword,
+            agent_keyword: a.agent_keyword,
             folders: folders::list(c, account_id)?
                 .into_iter()
                 .filter(|f| !f.skip_sync)

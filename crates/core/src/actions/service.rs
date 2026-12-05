@@ -16,6 +16,7 @@ use super::imap_actions::{connect_actions, ActionError, ImapActions};
 use super::lookup::{self, Denied, Location};
 use super::prepare::{prepare_new, prepare_reply, ReplyOptions};
 use super::refusal::core_refusal;
+use super::results::AgentKeyword;
 use super::smtp::SmtpSender;
 use crate::access::Grants;
 use crate::db::accounts::{self, Account};
@@ -212,8 +213,13 @@ const LOCAL_PENDING_EN: &str =
     "Done on the server; the local state will update with the next sync.";
 
 /// Summary and result of a saved draft; `None` = on the server, but not recorded locally.
-fn draft_outcome(summary: Code, draft_id: Option<i64>) -> (UiMessage, Value) {
-    match draft_id {
+/// `keyword` is what became of the mailbox's agent keyword (`None`: the mailbox has none).
+fn draft_outcome(
+    summary: Code,
+    draft_id: Option<i64>,
+    keyword: Option<AgentKeyword>,
+) -> (UiMessage, Value) {
+    let (mut summary, mut result) = match draft_id {
         Some(id) => (UiMessage::new(summary), json!({ "draft_id": id })),
         None => (
             UiMessage::new(Code::LocalPending),
@@ -225,6 +231,41 @@ fn draft_outcome(summary: Code, draft_id: Option<i64>) -> (UiMessage, Value) {
                 ),
             }),
         ),
+    };
+    if let Some(k) = keyword {
+        result["agent_keyword"] = json!(k);
+        if k == AgentKeyword::Failed {
+            summary = with_note(summary, Code::AgentKeywordFailed);
+        }
+    }
+    (summary, result)
+}
+
+/// Appends with the mailbox's agent keyword behind `flags`. When the server refuses
+/// (`ActionError::Rejected`) it appends once more without the keyword. Any other error is
+/// returned as it is (no second attempt: the first may have reached the server).
+/// `None`: no keyword configured, or nothing was stored.
+pub(super) async fn append_agent_mail(
+    conn: &mut dyn ImapActions,
+    account: &Account,
+    folder: &str,
+    flags: &[&str],
+    bytes: &[u8],
+) -> (
+    Result<Option<(u32, u32)>, ActionError>,
+    Option<AgentKeyword>,
+) {
+    let Some(keyword) = account.agent_keyword.as_deref() else {
+        return (conn.append(folder, flags, bytes).await, None);
+    };
+    let marked: Vec<&str> = flags.iter().copied().chain([keyword]).collect();
+    match conn.append(folder, &marked, bytes).await {
+        Ok(appended) => (Ok(appended), Some(AgentKeyword::Set)),
+        Err(ActionError::Rejected(_)) => match conn.append(folder, flags, bytes).await {
+            Ok(appended) => (Ok(appended), Some(AgentKeyword::Failed)),
+            Err(e) => (Err(e), None),
+        },
+        Err(e) => (Err(e), None),
     }
 }
 
@@ -467,7 +508,7 @@ impl ActionService {
         account: &Account,
         composed: &Composed,
         mut draft: NewDraft,
-    ) -> Result<Option<i64>, ActionRefusal> {
+    ) -> Result<(Option<i64>, Option<AgentKeyword>), ActionRefusal> {
         let account_id = account.id;
         let folder = self
             .read(move |c| lookup::role_folder(c, account_id, FolderRole::Drafts))
@@ -475,9 +516,14 @@ impl ActionService {
             .ok_or(ActionRefusal::NoFolder("drafts"))?;
         let password = self.password(account_id).await?;
         let mut conn = self.connect(account, &password).await?;
-        let r = conn
-            .append(&folder.path, &["\\Draft", SEEN], &composed.bytes)
-            .await;
+        let (r, keyword) = append_agent_mail(
+            &mut *conn,
+            account,
+            &folder.path,
+            &["\\Draft"],
+            &composed.bytes,
+        )
+        .await;
         conn.logout().await;
         let appended = r.map_err(|e| self.refuse(account_id, e))?;
         draft.folder_id = Some(folder.id);
@@ -488,7 +534,7 @@ impl ActionService {
         let id = self.write(move |c| drafts::insert(c, &draft, now)).await;
         self.changed(account_id);
         // The draft is on the server either way; without the local row there is no id.
-        Ok(id.ok())
+        Ok((id.ok(), keyword))
     }
 
     // ------------------------------------------------------------ drafts
@@ -505,8 +551,8 @@ impl ActionService {
         let acc = account.clone();
         let now = unix_now();
         let (composed, draft) = self.read(move |c| prepare_new(c, &acc, &mail, now)).await?;
-        let draft_id = self.save_draft(&account, &composed, draft).await?;
-        let (summary, result) = draft_outcome(Code::DraftCreated, draft_id);
+        let (draft_id, keyword) = self.save_draft(&account, &composed, draft).await?;
+        let (summary, result) = draft_outcome(Code::DraftCreated, draft_id, keyword);
         Ok(ActionOutcome {
             summary,
             result,
@@ -540,8 +586,8 @@ impl ActionService {
         let (composed, draft) = self
             .read(move |c| prepare_reply(c, &acc, message_id, &text, opts, now))
             .await?;
-        let draft_id = self.save_draft(&account, &composed, draft).await?;
-        let (summary, mut result) = draft_outcome(Code::ReplyDraftCreated, draft_id);
+        let (draft_id, keyword) = self.save_draft(&account, &composed, draft).await?;
+        let (summary, mut result) = draft_outcome(Code::ReplyDraftCreated, draft_id, keyword);
         result["in_reply_to"] = json!(message_id);
         Ok(ActionOutcome {
             summary,

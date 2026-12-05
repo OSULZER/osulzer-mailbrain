@@ -159,7 +159,7 @@ const second: AccountStatus = { ...account, account_id: 2, address: 'z@y.at' };
 function prepareSettings() {
   vi.mocked(api.getAccountSettings).mockResolvedValue({
     display_name: null, smtp: null, signatures: [], allowed_recipients: [],
-    folder_roles: [], folders: [], instructions: null, processed_keyword: false, mail_language: null,
+    folder_roles: [], folders: [], instructions: null, processed_keyword: false, agent_keyword: null, mail_language: null,
   });
   vi.mocked(api.getAttachmentSettings).mockResolvedValue({
     max_mb: 25, save_dir: null, default_save_dir: 'C:\\x', cache_bytes: 0, cache_limit_bytes: 1,

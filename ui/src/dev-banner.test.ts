@@ -32,7 +32,7 @@ test('warns when a dev build has the release identity', async () => {
   expect(host.textContent).toBe('Dev-Build mit der Release-Identität, bitte mit pnpm app:dev starten');
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   setLanguage('en');
-  expect(host.textContent).toBe('Dev build with the release identity — start it with pnpm app:dev');
+  expect(host.textContent).toBe('Dev build with the release identity, start it with pnpm app:dev');
 });
 
 test.each([

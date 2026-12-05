@@ -56,6 +56,22 @@ fn apply_processed_keyword(
     account_settings(db, account_id)
 }
 
+/// Trimmed; empty clears the keyword. Anything that is no IMAP atom of letters, digits, `-`,
+/// `_`, `$` is refused and the stored value stays.
+fn apply_agent_keyword(
+    db: &Db,
+    account_id: i64,
+    keyword: Option<&str>,
+) -> Result<AccountSettings, UiMessage> {
+    let keyword = keyword.map(str::trim).filter(|k| !k.is_empty());
+    if keyword.is_some_and(|k| !accounts::valid_agent_keyword(k)) {
+        return Err(UiMessage::new(Code::AgentKeywordInvalid));
+    }
+    db.write(|tx| accounts::set_agent_keyword(tx, account_id, keyword))
+        .map_err(|e| user_error(&e))?;
+    account_settings(db, account_id)
+}
+
 /// Marks every mail of the account that has no processed mark yet, in one transaction with
 /// its activity row. Local only: no server keyword, even with the opt-in. Returns how many.
 fn mark_all_processed_body(db: &Db, account_id: i64, now: i64) -> Result<u32, UiMessage> {
@@ -111,6 +127,16 @@ pub async fn set_processed_keyword(
 ) -> Result<AccountSettings, UiMessage> {
     let db = state.db.clone();
     blocking_msg(move || apply_processed_keyword(&db, account_id, enabled)).await
+}
+
+#[tauri::command]
+pub async fn set_agent_keyword(
+    account_id: i64,
+    keyword: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<AccountSettings, UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || apply_agent_keyword(&db, account_id, keyword.as_deref())).await
 }
 
 /// „Bisherige Mails als bearbeitet markieren“: marks the account's existing mails as processed
@@ -201,6 +227,45 @@ mod tests {
         );
         assert_eq!(
             apply_processed_keyword(&db, 999, true).unwrap_err(),
+            UiMessage::new(Code::NotFound)
+        );
+    }
+
+    #[test]
+    fn agent_keyword_is_trimmed_checked_and_clearable() {
+        let (db, id) = setup();
+        let other = account(&db, "b@firma.at");
+        assert_eq!(account_settings(&db, id).unwrap().agent_keyword, None);
+        let s = apply_agent_keyword(&db, id, Some("  Agent_2-x ")).unwrap();
+        assert_eq!(s.agent_keyword.as_deref(), Some("Agent_2-x"));
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["agent_keyword"],
+            "Agent_2-x"
+        );
+        let s = apply_agent_keyword(&db, id, Some("$label1")).unwrap();
+        assert_eq!(s.agent_keyword.as_deref(), Some("$label1"));
+        assert_eq!(account_settings(&db, other).unwrap().agent_keyword, None);
+        for bad in ["Für mich", "a b", "\\Seen", &"x".repeat(65)] {
+            assert_eq!(
+                apply_agent_keyword(&db, id, Some(bad)).unwrap_err(),
+                UiMessage::new(Code::AgentKeywordInvalid),
+                "{bad}"
+            );
+            assert_eq!(
+                account_settings(&db, id).unwrap().agent_keyword.as_deref(),
+                Some("$label1")
+            );
+        }
+        let s = apply_agent_keyword(&db, id, Some("   ")).unwrap();
+        assert_eq!(s.agent_keyword, None);
+        assert!(serde_json::to_value(&s).unwrap()["agent_keyword"].is_null());
+        apply_agent_keyword(&db, id, Some("Agent")).unwrap();
+        assert_eq!(
+            apply_agent_keyword(&db, id, None).unwrap().agent_keyword,
+            None
+        );
+        assert_eq!(
+            apply_agent_keyword(&db, 999, Some("Agent")).unwrap_err(),
             UiMessage::new(Code::NotFound)
         );
     }

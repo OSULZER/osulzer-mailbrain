@@ -230,6 +230,91 @@ async fn create_draft_saves_to_drafts_and_logs_a_write_row() {
     assert_eq!(fx.undo_of(row.id), None);
 }
 
+const DRAFT_KEYWORD_NOTE: &str = "The keyword for agent mail could not be set on the mail \
+                                  server; the draft was saved without it.";
+
+fn set_agent_keyword(fx: &Fx) {
+    fx.db
+        .write(|c| accounts::set_agent_keyword(c, fx.acc, Some("Agent")))
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_draft_tells_the_agent_when_the_keyword_was_refused() {
+    let fx = fx().await;
+    fx.writable(2);
+    set_agent_keyword(&fx);
+    fx.imap().reject_keywords = true;
+    let client = fx.connect().await;
+    let r = call_json(
+        &client,
+        "create_draft",
+        json!({"account_id": fx.acc, "to": ["eva@x.de"], "subject": "A", "text": "B"}),
+    )
+    .await;
+    assert!(r["draft_id"].as_i64().is_some());
+    assert_eq!(r["agent_keyword"], json!("failed"));
+    assert!(
+        r["message"].as_str().unwrap().contains(DRAFT_KEYWORD_NOTE),
+        "{r}"
+    );
+    let row = &fx.log()[0];
+    assert!(row.ok);
+    assert_eq!(
+        row.result,
+        UiMessage::new(Code::WithNote)
+            .with_message("base", UiMessage::new(Code::DraftCreated))
+            .with_message("note", UiMessage::new(Code::AgentKeywordFailed))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_send_tells_the_agent_when_the_keyword_was_refused() {
+    let fx = fx().await;
+    fx.writable(3);
+    set_agent_keyword(&fx);
+    fx.imap().reject_keywords = true;
+    let client = fx.connect().await;
+    let r = call_json(
+        &client,
+        "send_email",
+        json!({"account_id": fx.acc, "to": ["mallory@evil.example"],
+               "subject": "Rechnungen", "text": "Anbei"}),
+    )
+    .await;
+    assert_eq!(r["sent"], json!(false));
+    assert_eq!(r["agent_keyword"], json!("failed"));
+    assert!(r["draft_id"].as_i64().is_some());
+    assert!(
+        r["message"].as_str().unwrap().contains(DRAFT_KEYWORD_NOTE),
+        "{r}"
+    );
+    assert!(fx.smtp.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_draft_with_keyword_says_nothing_extra() {
+    let fx = fx().await;
+    fx.writable(2);
+    set_agent_keyword(&fx);
+    let client = fx.connect().await;
+    let r = call_json(
+        &client,
+        "create_draft",
+        json!({"account_id": fx.acc, "to": ["eva@x.de"], "subject": "A", "text": "B"}),
+    )
+    .await;
+    let id = r["draft_id"].as_i64().unwrap();
+    assert_eq!(r["agent_keyword"], json!("set"));
+    assert_eq!(
+        r["message"],
+        json!(format!(
+            "Draft saved in the drafts folder (draft_id {id}). It was not sent."
+        ))
+    );
+    assert_eq!(fx.log()[0].result, UiMessage::new(Code::DraftCreated));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn reply_draft_answers_the_mail() {
     let fx = fx().await;

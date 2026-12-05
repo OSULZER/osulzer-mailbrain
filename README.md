@@ -17,6 +17,7 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
   model), text from PDF, Word, Excel, PowerPoint and text files, newest mail first
 - **MCP server for agents:** 22 tools to search, list, read mails, threads and attachments, create
   drafts and replies, send, forward with attachments, move, archive, trash, flag and mark as processed
+- **Agent mail stands out in your mail program:** drafts written by an agent are stored unread, and you can name a keyword per mailbox that Mailbrain adds to agent drafts and to the Sent copy of agent mail
 - **Permission levels per agent and account** (no access, read only, drafts, full) and a list of
   **allowed recipients**: agents never send to anyone else
 - **Activity log** with the agent's name for every call; moves, archiving, trash and flags can be
@@ -114,6 +115,7 @@ A good first instruction for the agent: call `get_instructions`, then work throu
 automatic run, use **Mark existing emails as processed** (**Settings**, account page **Processed
 flag**) so the agent does not work through your whole inbox. The processed mark belongs to the
 mailbox: every agent that may see that mailbox sees it, an agent without access to it does not.
+On the same page, **Keyword for agent mail** names a keyword for drafts and sent mail written by agents; Thunderbird shows it in colour once you create a tag with exactly this name. If the mail server refuses the keyword, the mail is saved without it and the agent is told. Gmail files sent mail itself, so sent mail gets no keyword there.
 
 ## Permission levels and allowed recipients
 

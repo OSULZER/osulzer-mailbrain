@@ -15,7 +15,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const acc = { account_id: 7, address: 'anna@b.at', sync_state: 'idle' } as AccountStatus;
 const settings: AccountSettings = {
   display_name: null, smtp: null, signatures: [], allowed_recipients: [],
-  folder_roles: [], folders: [], instructions: null, processed_keyword: false, mail_language: null,
+  folder_roles: [], folders: [], instructions: null, processed_keyword: false, agent_keyword: null, mail_language: null,
 };
 
 beforeEach(() => {
@@ -40,4 +40,33 @@ test('the settings menu and an account page are English', async () => {
   expect(panel.querySelector('#set-level-title')!.textContent).toBe('Agent permissions');
   expect(panel.querySelector<HTMLSelectElement>('#set-access-1')!.selectedOptions[0].textContent).toBe('1 Read only');
   s.dispose();
+});
+
+test('the agent keyword section is English', async () => {
+  setLanguage('en');
+  const panel = document.createElement('div');
+  document.body.append(panel);
+  const s = mountSettings(panel, () => {}, 'account:7:keyword');
+  await settle();
+  expect(panel.querySelector('#set-agent-kw-title')!.textContent).toBe('Keyword for agent mail');
+  expect(panel.querySelector('label[for="set-agent-keyword"]')!.textContent).toBe('Keyword (empty: none)');
+  expect(panel.textContent).toContain(
+    'Thunderbird shows the keyword in colour once you create a tag with exactly this name there. Other mail programs may not show keywords. Gmail sent mail gets none.',
+  );
+  s.dispose();
+});
+
+test('the agent keyword texts have no dashes in either language', async () => {
+  const { de } = await import('./i18n/de');
+  const { en } = await import('./i18n/en');
+  const keys = [
+    'agent_keyword.title', 'agent_keyword.label', 'agent_keyword.what', 'agent_keyword.rules', 'agent_keyword.hint',
+    'msg.agent_keyword_failed', 'msg.agent_keyword_invalid',
+  ] as const;
+  for (const k of keys) {
+    expect(de[k], k).toBeTruthy();
+    expect(en[k], k).toBeTruthy();
+    expect(de[k], k).not.toMatch(/[–—]/);
+    expect(en[k], k).not.toMatch(/[–—]/);
+  }
 });

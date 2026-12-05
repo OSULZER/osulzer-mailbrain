@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::*;
 use crate::actions::imap_actions::{ActionError, Caps};
+use crate::actions::results::{AgentKeyword, SendResult, SentCopy};
 use crate::actions::testing::{
     result_json, FakeImapConnector as FakeConnector, FakeImapState as FakeState, FakeSmtp,
     SharedFakeImap as Shared,
@@ -337,7 +338,7 @@ async fn disallowed_recipient_saves_a_draft_and_names_the_blocked_addresses() {
     let st = f.state();
     assert_eq!(st.appended.len(), 1);
     assert_eq!(st.appended[0].0, "Entwürfe");
-    assert_eq!(st.appended[0].1, vec!["\\Draft", "\\Seen"]);
+    assert_eq!(st.appended[0].1, vec!["\\Draft"]);
     assert_eq!(o.undo, None);
 }
 
@@ -2167,6 +2168,289 @@ async fn move_undo_searches_when_the_target_uidvalidity_changed() {
             "search Projekte 60 <orig@y.com>",
             "move Projekte 60 5 -> INBOX"
         ]
+    );
+}
+
+// ------------------------------------------- agent drafts: unread, optional keyword
+
+impl Fx {
+    fn agent_keyword(&self, k: Option<&str>) {
+        self.db
+            .write(|c| accounts::set_agent_keyword(c, self.acc, k))
+            .unwrap();
+    }
+
+    fn appended(&self) -> Vec<(String, Vec<String>)> {
+        self.state()
+            .appended
+            .iter()
+            .map(|(f, fl, _)| (f.clone(), fl.clone()))
+            .collect()
+    }
+
+    fn appends_made(&self) -> usize {
+        self.calls()
+            .iter()
+            .filter(|c| c.starts_with("append"))
+            .count()
+    }
+}
+
+fn sent_of(r: &SendResult) -> &crate::actions::results::MailSent {
+    match r {
+        SendResult::Sent(s) => s,
+        other => panic!("not sent: {other:?}"),
+    }
+}
+
+fn not_sent_of(r: &SendResult) -> &crate::actions::results::NotSent {
+    match r {
+        SendResult::NotSent(n) => n,
+        other => panic!("sent: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn drafts_are_appended_unread() {
+    let f = fx();
+    let o = f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    assert_eq!(o.summary, UiMessage::new(Code::DraftCreated));
+    assert!(o.result.get("agent_keyword").is_none());
+    let r = f
+        .svc
+        .reply_draft(f.msg, "ok", false, SignatureChoice::None, None, &f.g())
+        .await
+        .unwrap();
+    assert_eq!(r.summary, UiMessage::new(Code::ReplyDraftCreated));
+    assert!(r.result.get("agent_keyword").is_none());
+    assert_eq!(
+        f.appended(),
+        vec![
+            ("Entwürfe".to_string(), vec!["\\Draft".to_string()]),
+            ("Entwürfe".to_string(), vec!["\\Draft".to_string()]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_keyword_marks_drafts_and_the_sent_copy() {
+    let f = fx();
+    f.agent_keyword(Some("Agent"));
+    let o = f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    assert_eq!(o.result["agent_keyword"], json!("set"));
+    assert_eq!(o.summary, UiMessage::new(Code::DraftCreated));
+    assert_eq!(f.appended()[0].1, vec!["\\Draft", "Agent"]);
+    let o = f
+        .svc
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        f.appended()[1],
+        (
+            "Gesendet".to_string(),
+            vec!["\\Seen".to_string(), "Agent".to_string()]
+        )
+    );
+    let s = sent_of(&o.result);
+    assert_eq!(s.sent_copy, SentCopy::Saved);
+    assert_eq!(s.agent_keyword, Some(AgentKeyword::Set));
+    assert_eq!(o.summary, UiMessage::new(Code::Sent).with("n", 1));
+}
+
+#[tokio::test]
+async fn a_refused_keyword_saves_the_draft_without_it() {
+    let f = fx();
+    f.agent_keyword(Some("Agent"));
+    f.state().reject_keywords = true;
+    let o = f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    {
+        let st = f.state();
+        assert_eq!(st.appended.len(), 1);
+        assert_eq!(st.appended[0].1, vec!["\\Draft"]);
+    }
+    assert_eq!(
+        f.calls().iter().filter(|c| *c == "append Entwürfe").count(),
+        2
+    );
+    assert_eq!(o.result["agent_keyword"], json!("failed"));
+    assert!(o.result["draft_id"].is_number());
+    assert_eq!(
+        o.summary,
+        with_note(UiMessage::new(Code::DraftCreated), Code::AgentKeywordFailed)
+    );
+}
+
+#[tokio::test]
+async fn a_refused_keyword_saves_the_sent_copy_without_it() {
+    let f = fx();
+    f.agent_keyword(Some("Agent"));
+    f.state().reject_keywords = true;
+    let o = f
+        .svc
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
+        .await
+        .unwrap();
+    let s = sent_of(&o.result);
+    assert_eq!(s.sent_copy, SentCopy::Saved);
+    assert_eq!(s.agent_keyword, Some(AgentKeyword::Failed));
+    assert_eq!(
+        f.appended(),
+        vec![("Gesendet".to_string(), vec!["\\Seen".to_string()])]
+    );
+    assert_eq!(
+        o.summary,
+        with_note(
+            UiMessage::new(Code::Sent).with("n", 1),
+            Code::AgentKeywordFailed
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_for_another_reason_is_reported_after_one_retry() {
+    let f = fx();
+    f.agent_keyword(Some("Agent"));
+    for text in ["NO first", "NO [OVERQUOTA] second"] {
+        f.state()
+            .appends
+            .push_back(Err(ActionError::Rejected(text.into())));
+    }
+    let r = f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
+        .await;
+    assert!(
+        matches!(&r, Err(ActionRefusal::Rejected(t)) if t == "NO [OVERQUOTA] second"),
+        "{r:?}"
+    );
+    assert_eq!(f.appends_made(), 2);
+    let n: i64 =
+        f.db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM drafts", [], |r| r.get(0))?))
+            .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn a_broken_connection_is_not_retried() {
+    let f = fx();
+    f.agent_keyword(Some("Agent"));
+    f.state()
+        .appends
+        .push_back(Err(ActionError::Connection("reset".into())));
+    let r = f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
+        .await;
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(f.appends_made(), 1);
+}
+
+#[tokio::test]
+async fn a_blocked_send_saves_a_marked_unread_draft() {
+    let f = fx();
+    f.allow("@firma.at");
+    f.agent_keyword(Some("Agent"));
+    let blocked = || SendRequest::New(mail(f.acc, &["evil@x.com"], &[], &[]));
+    let o = f.svc.send(blocked(), &f.g()).await.unwrap();
+    assert_eq!(
+        f.appended()[0],
+        (
+            "Entwürfe".to_string(),
+            vec!["\\Draft".to_string(), "Agent".to_string()]
+        )
+    );
+    assert_eq!(
+        not_sent_of(&o.result).agent_keyword,
+        Some(AgentKeyword::Set)
+    );
+    assert_eq!(o.summary, blocked_summary(Code::DraftCreated));
+
+    f.state().reject_keywords = true;
+    let o = f.svc.send(blocked(), &f.g()).await.unwrap();
+    assert_eq!(f.appended()[1].1, vec!["\\Draft"]);
+    assert_eq!(
+        not_sent_of(&o.result).agent_keyword,
+        Some(AgentKeyword::Failed)
+    );
+    assert_eq!(
+        o.summary,
+        with_note(
+            blocked_summary(Code::DraftCreated),
+            Code::AgentKeywordFailed
+        )
+    );
+}
+
+#[tokio::test]
+async fn sending_a_marked_draft_removes_it_and_marks_the_copy() {
+    let f = fx();
+    f.agent_keyword(Some("Agent"));
+    let d = f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    let id = d.result["draft_id"].as_i64().unwrap();
+    f.state().search_hits.insert("Entwürfe".into(), vec![5]);
+    let o = f.svc.send(SendRequest::DraftId(id), &f.g()).await.unwrap();
+    assert!(f.calls().contains(&"remove Entwürfe 4 5".to_string()));
+    assert_eq!(
+        f.appended().last().unwrap(),
+        &(
+            "Gesendet".to_string(),
+            vec!["\\Seen".to_string(), "Agent".to_string()]
+        )
+    );
+    assert_eq!(result_json(&o.result)["draft_removed"], json!(true));
+    assert_eq!(sent_of(&o.result).agent_keyword, Some(AgentKeyword::Set));
+}
+
+#[tokio::test]
+async fn an_empty_keyword_adds_nothing() {
+    let f = fx();
+    f.agent_keyword(Some("Agent"));
+    f.agent_keyword(None);
+    let d = f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    assert!(d.result.get("agent_keyword").is_none());
+    let o = f
+        .svc
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent_of(&o.result).agent_keyword, None);
+    assert!(result_json(&o.result).get("agent_keyword").is_none());
+    assert_eq!(
+        f.appended()
+            .into_iter()
+            .map(|(_, fl)| fl)
+            .collect::<Vec<_>>(),
+        vec![vec!["\\Draft"], vec!["\\Seen"]]
     );
 }
 

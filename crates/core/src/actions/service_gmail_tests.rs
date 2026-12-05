@@ -141,3 +141,28 @@ async fn a_gmail_view_is_refused_as_a_target() {
     assert_eq!(f.state().connects, 0, "nothing reaches the server");
     assert_eq!(f.locations().len(), 2);
 }
+
+#[tokio::test]
+async fn gmail_with_a_keyword_marks_the_draft_but_appends_no_sent_copy() {
+    let (f, _) = fx_gmail();
+    f.agent_keyword(Some("Agent"));
+    let d = f
+        .svc
+        .create_draft(mail(f.acc, &["me@x.de"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    assert_eq!(d.result["agent_keyword"], json!("set"));
+    assert_eq!(f.appended()[0].1, vec!["\\Draft", "Agent"]);
+    let o = f
+        .svc
+        .send(
+            SendRequest::New(mail(f.acc, &["me@x.de"], &[], &[])),
+            &f.g(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.appended().len(), 1, "no Sent copy for Gmail");
+    let s = sent_of(&o.result);
+    assert_eq!(s.sent_copy, SentCopy::NotNeeded);
+    assert_eq!(s.agent_keyword, None);
+}

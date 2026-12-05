@@ -94,6 +94,11 @@ impl ImapActions for FakeConn {
     ) -> Result<Option<(u32, u32)>, ActionError> {
         self.record(format!("append {folder}"));
         let mut s = self.0.lock().unwrap();
+        if s.reject_keywords && flags.iter().any(|f| !f.starts_with('\\')) {
+            return Err(ActionError::Rejected(
+                "NO [CANNOT] keyword not permitted".into(),
+            ));
+        }
         s.appended.push((
             folder.to_string(),
             flags.iter().map(|f| f.to_string()).collect(),

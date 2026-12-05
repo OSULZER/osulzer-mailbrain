@@ -6,7 +6,7 @@ use rusqlite::OptionalExtension;
 use super::send::Submitted;
 use super::*;
 use crate::actions::prepare::{mail_lang, missing_text, prepare_forward};
-use crate::actions::results::{ForwardResult, Forwarded, SentCopy};
+use crate::actions::results::{AgentKeyword, ForwardResult, Forwarded, SentCopy};
 use crate::db::attachments::{self, estimated_size};
 use crate::i18n::Lang;
 use crate::util::unix_now;
@@ -52,7 +52,7 @@ impl ActionService {
                 e => e,
             })?;
 
-        let copy = match self
+        let (copy, keyword) = match self
             .submit(&account, &composed, Some(draft), None, now)
             .await?
         {
@@ -60,7 +60,7 @@ impl ActionService {
                 outcome.message_id = Some(message_id);
                 return Ok(outcome.map(ForwardResult::NotSent));
             }
-            Submitted::Sent { copy, .. } => copy,
+            Submitted::Sent { copy, keyword, .. } => (copy, keyword),
         };
 
         let n = composed.envelope_recipients.len();
@@ -71,6 +71,9 @@ impl ActionService {
         if copy == SentCopy::Failed {
             summary = with_note(summary, Code::SentCopyFailed);
         }
+        if keyword == Some(AgentKeyword::Failed) {
+            summary = with_note(summary, Code::AgentKeywordFailed);
+        }
         Ok(ActionOutcome {
             summary,
             result: ForwardResult::Forwarded(Forwarded {
@@ -78,6 +81,7 @@ impl ActionService {
                 attachments: k,
                 forwarded_message_id: message_id,
                 sent_copy: copy,
+                agent_keyword: keyword,
                 // inline images (signature logos and the like) are never forwarded: say so
                 inline_images_skipped: (inline > 0).then_some(inline as usize),
             }),

@@ -54,6 +54,7 @@ fn migration_list() -> Vec<M<'static>> {
         M::up(include_str!("migrations/017_draft_language.sql")),
         M::up(include_str!("migrations/018_agent_access.sql")),
         M::up(include_str!("migrations/019_processed_per_account.sql")),
+        M::up(include_str!("migrations/020_agent_keyword.sql")),
     ]
 }
 
@@ -1006,6 +1007,20 @@ mod tests {
     }
 
     #[test]
+    fn version_19_database_gets_an_empty_agent_keyword() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailbrain.sqlite");
+        db_at_version(&path, 19);
+        assert_eq!(schema_version_of(&path), "19");
+        let db = Db::open(&path).unwrap();
+        assert_eq!(schema_version_of(&path), "20");
+        assert_eq!(
+            db.read(|c| accounts::get(c, 1)).unwrap().agent_keyword,
+            None
+        );
+    }
+
+    #[test]
     fn version_18_database_copies_each_processed_mark_to_every_mailbox_of_the_mail() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mailbrain.sqlite");
@@ -1029,7 +1044,7 @@ mod tests {
             )
             .unwrap();
         let db = Db::open(&path).unwrap();
-        assert_eq!(schema_version_of(&path), "19");
+        assert_eq!(schema_version_of(&path), "20");
         let rows: Vec<(i64, i64, Option<String>, String, i64)> = db
             .read(|c| {
                 let mut stmt = c.prepare(

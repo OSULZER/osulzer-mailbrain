@@ -145,6 +145,8 @@ export interface AccountSettings {
   instructions: string | null;
   /** Also set the IMAP keyword `$Bearbeitet` on the server. */
   processed_keyword: boolean;
+  /** IMAP keyword for agent drafts and the Sent copy of agent mail; `null`: none. */
+  agent_keyword: string | null;
   /** Language of the texts Mailbrain adds to outgoing mail; `null`: like the UI. */
   mail_language: 'de' | 'en' | null;
 }
@@ -364,6 +366,9 @@ export const api = {
     invoke<AccountSettings>('set_account_instructions', { accountId: id, text }),
   setProcessedKeyword: (id: number, enabled: boolean) =>
     invoke<AccountSettings>('set_processed_keyword', { accountId: id, enabled }),
+  /** `null` (or blank) clears the keyword for agent mail. */
+  setAgentKeyword: (id: number, keyword: string | null) =>
+    invoke<AccountSettings>('set_agent_keyword', { accountId: id, keyword }),
   /** Marks every mail of the account without a processed mark (locally); answers how many. */
   markAllProcessed: (id: number) => invoke<number>('mark_all_processed', { accountId: id }),
   getIndexStatus: () => invoke<IndexOverview>('get_index_status'),

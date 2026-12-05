@@ -58,7 +58,7 @@ describe('i18n', () => {
       );
       setLanguage('en');
       expect(messageText(m)).toBe(
-        'Not sent: recipient not allowed – the draft could not be saved: The account has no “Drafts” folder.',
+        'Not sent: recipient not allowed. The draft could not be saved: The account has no “Drafts” folder.',
       );
     });
 

@@ -710,7 +710,7 @@ async fn e2e_create_draft_lands_in_drafts() {
         "{headers:?}"
     );
     assert!(
-        headers[0].flags.iter().any(|x| x == "\\Seen"),
+        !headers[0].flags.iter().any(|x| x == "\\Seen"),
         "{headers:?}"
     );
 
@@ -723,6 +723,33 @@ async fn e2e_create_draft_lands_in_drafts() {
     );
     // Nothing was sent.
     assert!(write::subjects(&f.user, "Sent").await.is_empty());
+}
+
+#[tokio::test]
+#[ignore]
+async fn e2e_agent_keyword_never_costs_the_draft() {
+    let f = write::setup().await;
+    f.sign();
+    f.db.write(|c| accounts::set_agent_keyword(c, f.acc, Some("MailbrainAgent")))
+        .unwrap();
+    let o = f
+        .svc
+        .create_draft(
+            f.mail(&["someone@example.org"], "Entwurf mit Schlagwort"),
+            &Grants::Unrestricted,
+        )
+        .await
+        .unwrap();
+    let headers = write::server_headers(&f.user, "Drafts").await;
+    assert_eq!(headers.len(), 1, "{headers:?}");
+    let flags = &headers[0].flags;
+    assert!(flags.iter().any(|x| x == "\\Draft"), "{headers:?}");
+    assert!(!flags.iter().any(|x| x == "\\Seen"), "{headers:?}");
+    match o.result["agent_keyword"].as_str() {
+        Some("set") => assert!(flags.iter().any(|x| x == "MailbrainAgent"), "{headers:?}"),
+        Some("failed") => assert!(!flags.iter().any(|x| x == "MailbrainAgent"), "{headers:?}"),
+        other => panic!("agent_keyword: {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -825,16 +852,17 @@ async fn e2e_send_saved_draft_removes_it_from_drafts() {
 
 #[tokio::test]
 #[ignore]
-async fn e2e_level_below_needed_changes_nothing() {
+async fn e2e_agent_level_below_needed_changes_nothing() {
     let f = write::setup().await;
-    let acc = f.acc;
-    f.db.write(|c| accounts::set_permission_level(c, acc, 2))
-        .unwrap();
-    let r = f
-        .svc
-        .archive(f.inbox_message(), None, &Grants::Unrestricted)
-        .await;
-    assert!(matches!(r, Err(ActionRefusal::Permission { .. })), "{r:?}");
+    let grants = Grants::Client {
+        client_id: 1,
+        levels: [(f.acc, 2)].into(),
+    };
+    let r = f.svc.archive(f.inbox_message(), None, &grants).await;
+    assert!(
+        matches!(r, Err(ActionRefusal::Permission { needed: 3, have: 2 })),
+        "{r:?}"
+    );
     assert_eq!(write::subjects(&f.user, "Archive").await.len(), 0);
     assert_eq!(write::subjects(&f.user, "INBOX").await.len(), 1);
 }

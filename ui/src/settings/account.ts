@@ -6,15 +6,15 @@ import { createConnectionSections } from './account-connection';
 import type { AccountContext, RunOptions, SectionBuilder } from './account-context';
 import { createFoldersSection } from './account-folders';
 import { createInstructionsSection } from './account-instructions';
-import { createKeywordSection } from './account-keyword';
+import { createAgentKeywordSection, createKeywordSection } from './account-keyword';
 import { createRightsSections } from './account-rights';
 import { createSignaturesSection } from './account-signatures';
 
-export type AccountSectionKey = 'level' | 'sender' | 'smtp' | 'folders' | 'signatures' | 'recipients' | 'instructions' | 'keyword';
+export type AccountSectionKey = 'level' | 'sender' | 'smtp' | 'folders' | 'signatures' | 'recipients' | 'instructions' | 'keyword' | 'agent_keyword';
 type Key = AccountSectionKey;
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
-const KEYS: Key[] = ['level', 'sender', 'smtp', 'folders', 'signatures', 'recipients', 'instructions', 'keyword'];
+const KEYS: Key[] = ['level', 'sender', 'smtp', 'folders', 'signatures', 'recipients', 'instructions', 'keyword', 'agent_keyword'];
 export interface AccountPage {
   id: 'connection' | 'rights' | 'signatures' | 'folders' | 'instructions' | 'style' | 'keyword';
   /** The menu and title text, in the current language. */
@@ -29,7 +29,7 @@ export const ACCOUNT_PAGES: AccountPage[] = [
   { id: 'folders', label: () => t('account.page_folders'), sections: ['folders'] },
   { id: 'instructions', label: () => t('account.page_instructions'), sections: ['instructions'] },
   { id: 'style', label: () => t('account.page_style'), sections: [] },
-  { id: 'keyword', label: () => t('account.page_keyword'), sections: ['keyword'] },
+  { id: 'keyword', label: () => t('account.page_keyword'), sections: ['keyword', 'agent_keyword'] },
 ];
 
 const SLICES: Record<Key, (s: AccountSettings) => unknown> = {
@@ -42,6 +42,7 @@ const SLICES: Record<Key, (s: AccountSettings) => unknown> = {
   recipients: (s) => s.allowed_recipients,
   instructions: (s) => s.instructions,
   keyword: (s) => s.processed_keyword,
+  agent_keyword: (s) => s.agent_keyword,
 };
 
 /** The account whose settings are shown. */
@@ -52,7 +53,7 @@ export interface SettingsAccount {
 
 /**
  * The settings of one account: agent levels, sender name, SMTP, folders, signatures, allowed
- * recipients, instructions and the processed keyword. Every command answers with the fresh
+ * recipients, instructions, the processed keyword and the keyword for agent mail. Every command answers with the fresh
  * settings, which are rendered again. Signature text and HTML are only shown in the edit form.
  * The sections are built by one module per account page (`account-*.ts`), which owns its view state.
  *
@@ -195,6 +196,7 @@ export function mountAccountSettings(
     folders: createFoldersSection(ctx),
     instructions: createInstructionsSection(ctx),
     keyword: createKeywordSection(ctx),
+    agent_keyword: createAgentKeywordSection(ctx),
   };
 
   function renderAll(): void {

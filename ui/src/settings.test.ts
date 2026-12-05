@@ -13,7 +13,7 @@ vi.mock('./api', async (importOriginal) => {
       setDefaultSignature: m(), addAllowedRecipient: m(), removeAllowedRecipient: m(),
       setFolderRole: m(), listSignatureCandidates: m(), importSignature: m(),
       getAttachmentSettings: m(), setAttachmentMaxMb: m(), setAttachmentSaveDir: m(), clearAttachmentCache: m(),
-      getInstructionsSettings: m(), setGeneralInstructions: m(), setAccountInstructions: m(), setProcessedKeyword: m(),
+      getInstructionsSettings: m(), setGeneralInstructions: m(), setAccountInstructions: m(), setProcessedKeyword: m(), setAgentKeyword: m(),
       markAllProcessed: m(),
     },
   };
@@ -45,6 +45,7 @@ const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
   ],
   instructions: null,
   processed_keyword: false,
+  agent_keyword: null,
   mail_language: null,
   ...over,
 });
@@ -112,7 +113,7 @@ test('loads the settings of the account and shows all sections', async () => {
   const titles = [...root.querySelectorAll('h2')].map((h) => h.textContent);
   expect(titles).toEqual([
     'Rechte der Agents', 'Absender', 'Postausgang (SMTP)', 'Ordner', 'Signaturen',
-    'Erlaubte Empfänger', 'Anweisungen', 'Bearbeitet-Markierung',
+    'Erlaubte Empfänger', 'Anweisungen', 'Bearbeitet-Markierung', 'Schlagwort für Agent-Mails',
   ]);
 });
 
@@ -1299,4 +1300,99 @@ test('settings.ts never uses innerHTML', async () => {
     (await import('./settings/app.ts?raw')).default,
     (await import('./settings/page.ts?raw')).default,
   ]) expect(source).not.toMatch(/innerHTML/);
+});
+
+const agentKwSection = (root: HTMLElement) =>
+  root.querySelector<HTMLElement>('section[aria-labelledby="set-agent-kw-title"]')!;
+const agentKwInput = (root: HTMLElement) => root.querySelector<HTMLInputElement>('#set-agent-keyword')!;
+const typeAgentKw = (root: HTMLElement, value: string) => {
+  const input = agentKwInput(root);
+  input.value = value;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const AGENT_KW_INVALID =
+  'Das Schlagwort darf nur die Buchstaben A bis Z, Ziffern und die Zeichen - _ $ enthalten und höchstens 64 Zeichen lang sein.';
+
+test('the agent keyword field shows the saved value and the three hints', async () => {
+  const { root } = await open(base({ agent_keyword: 'Agent' }));
+  expect(agentKwInput(root).value).toBe('Agent');
+  const text = agentKwSection(root).textContent;
+  expect(text).toContain('Entwürfe von Agents liegen immer ungelesen im Entwurfsordner. Mit einem Schlagwort bekommen diese Entwürfe und die Kopie in Gesendet, wenn ein Agent sendet, zusätzlich dieses Schlagwort am Mailserver.');
+  expect(text).toContain('Erlaubt sind die Buchstaben A bis Z, Ziffern und die Zeichen - _ $, höchstens 64 Zeichen, keine Leerzeichen und keine Umlaute.');
+  expect(text).toContain('Thunderbird zeigt das Schlagwort farbig an, sobald du dort ein Schlagwort mit genau diesem Namen anlegst. Andere Mailprogramme zeigen Schlagwörter eventuell nicht an. Gesendete Mails bei Gmail bekommen keines.');
+  expect(agentKwSection(root).parentElement!.contains(root.querySelector('#set-processed-keyword'))).toBe(true);
+});
+
+test('a valid agent keyword is trimmed and saved on change', async () => {
+  const { root } = await open();
+  vi.mocked(api.setAgentKeyword).mockResolvedValue(base({ agent_keyword: '$label1' }));
+  typeAgentKw(root, '  $label1 ');
+  await settle();
+  expect(api.setAgentKeyword).toHaveBeenCalledWith(7, '$label1');
+  expect(agentKwInput(root).value).toBe('$label1');
+});
+
+test('clearing the field saves no keyword', async () => {
+  const { root } = await open(base({ agent_keyword: 'Agent' }));
+  vi.mocked(api.setAgentKeyword).mockResolvedValue(base());
+  typeAgentKw(root, '');
+  await settle();
+  expect(api.setAgentKeyword).toHaveBeenCalledWith(7, null);
+});
+
+test('an invalid agent keyword is refused without a call', async () => {
+  const { root } = await open();
+  for (const bad of ['Für mich', 'a b', '\\Seen', 'x'.repeat(65)]) {
+    typeAgentKw(root, bad);
+    await settle();
+    expect(api.setAgentKeyword).not.toHaveBeenCalled();
+    expect(alerts(agentKwSection(root))).toEqual([AGENT_KW_INVALID]);
+    expect(agentKwInput(root).value).toBe(bad);
+  }
+  vi.mocked(api.setAgentKeyword).mockResolvedValue(base({ agent_keyword: 'Agent_2-x' }));
+  typeAgentKw(root, 'Agent_2-x');
+  await settle();
+  expect(api.setAgentKeyword).toHaveBeenCalledWith(7, 'Agent_2-x');
+  expect(alerts(agentKwSection(root))).toEqual([]);
+});
+
+test('typing the saved keyword again clears an earlier validation error', async () => {
+  const { root } = await open(base({ agent_keyword: 'Agent' }));
+  typeAgentKw(root, 'a b');
+  await settle();
+  expect(alerts(agentKwSection(root))).toEqual([AGENT_KW_INVALID]);
+  typeAgentKw(root, 'Agent');
+  await settle();
+  expect(alerts(agentKwSection(root))).toEqual([]);
+  expect(api.setAgentKeyword).not.toHaveBeenCalled();
+});
+
+test('the agent keyword field does not cut off long input silently', async () => {
+  const { root } = await open();
+  expect(agentKwInput(root).hasAttribute('maxlength')).toBe(false);
+});
+
+test('an unchanged agent keyword saves nothing', async () => {
+  const { root } = await open(base({ agent_keyword: 'Agent' }));
+  typeAgentKw(root, ' Agent ');
+  await settle();
+  expect(api.setAgentKeyword).not.toHaveBeenCalled();
+});
+
+test('a refused agent keyword shows the backend error', async () => {
+  const { root } = await open();
+  vi.mocked(api.setAgentKeyword).mockRejectedValue('Konto nicht gefunden.');
+  typeAgentKw(root, 'Agent');
+  await settle();
+  expect(alerts(agentKwSection(root))).toEqual(['Konto nicht gefunden.']);
+  expect(agentKwInput(root).value).toBe('Agent');
+});
+
+test('saving the agent keyword leaves the processed switch alone', async () => {
+  const { root } = await open(base({ processed_keyword: true }));
+  vi.mocked(api.setAgentKeyword).mockResolvedValue(base({ processed_keyword: true, agent_keyword: 'Agent' }));
+  typeAgentKw(root, 'Agent');
+  await settle();
+  expect(root.querySelector<HTMLInputElement>('#set-processed-keyword')!.checked).toBe(true);
+  expect(api.setProcessedKeyword).not.toHaveBeenCalled();
 });
