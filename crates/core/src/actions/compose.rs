@@ -324,12 +324,11 @@ pub fn compose(o: Outgoing, now: i64) -> crate::Result<Composed> {
         return Err(invalid("at least one recipient is required"));
     }
 
-    let mut text = normalize_newlines(&o.text);
-    let mut html = String::new();
+    // The agent's text with its light formatting (see `markup`): HTML and plain text.
+    let body = super::markup::render(&o.text);
+    let mut text = body.text;
+    let mut html = body.html;
     let mut images: Vec<InlineImage> = Vec::new();
-    for p in text.split("\n\n").filter(|p| !p.trim().is_empty()) {
-        html.push_str(&format!("<p>{}</p>\n", html_lines(p.trim_matches('\n'))));
-    }
     if let Some(sig) = o.signature {
         for i in &sig.images {
             check_image(i)?;

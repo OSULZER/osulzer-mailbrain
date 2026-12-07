@@ -51,6 +51,10 @@ pub struct AccountSettings {
     pub instructions: Option<String>,
     /// Also set the IMAP keyword `$Bearbeitet` on the server when a mail is marked processed.
     pub processed_keyword: bool,
+    /// Drafts stay unread on the server.
+    pub draft_unread: bool,
+    /// IMAP keyword set on every draft (a tag in Thunderbird); `None`: none.
+    pub draft_keyword: Option<String>,
     /// The language of the texts Mailbrain adds to outgoing mail (quote line, forward header);
     /// `None`: like the UI language.
     pub mail_language: Option<Lang>,
@@ -101,6 +105,7 @@ pub struct FolderChoice {
 pub(super) fn account_settings(db: &Db, account_id: i64) -> Result<AccountSettings, UiMessage> {
     db.read(|c| {
         let a = accounts::get(c, account_id)?;
+        let draft_marking = accounts::get_draft_marking(c, account_id)?;
         Ok(AccountSettings {
             permission_level: a.permission_level,
             display_name: a.display_name,
@@ -135,6 +140,8 @@ pub(super) fn account_settings(db: &Db, account_id: i64) -> Result<AccountSettin
                 .collect::<Result<_, Error>>()?,
             instructions: a.instructions,
             processed_keyword: a.processed_keyword,
+            draft_unread: draft_marking.unread,
+            draft_keyword: draft_marking.keyword,
             folders: folders::list(c, account_id)?
                 .into_iter()
                 .filter(|f| !f.skip_sync)

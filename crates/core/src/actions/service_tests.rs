@@ -466,6 +466,44 @@ async fn idn_domains_are_compared_in_their_delivered_spelling() {
 }
 
 #[tokio::test]
+async fn drafts_can_stay_unread_and_carry_a_keyword() {
+    let f = fx();
+    f.db.write(|c| {
+        accounts::set_draft_marking(
+            c,
+            f.acc,
+            &accounts::DraftMarking {
+                unread: true,
+                keyword: Some("mailbrain".into()),
+            },
+        )
+    })
+    .unwrap();
+    f.svc
+        .create_draft(mail(f.acc, &["a@firma.at"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    // A server that refuses the keyword still gets the draft, without it.
+    f.state()
+        .appends
+        .push_back(Err(ActionError::Rejected("keyword".into())));
+    f.svc
+        .create_draft(mail(f.acc, &["a@firma.at"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    let st = f.state();
+    let flags: Vec<Vec<String>> = st.appended.iter().map(|a| a.1.clone()).collect();
+    assert_eq!(
+        flags,
+        vec![
+            vec!["\\Draft".to_string(), "mailbrain".to_string()],
+            vec!["\\Draft".to_string(), "mailbrain".to_string()],
+            vec!["\\Draft".to_string()],
+        ]
+    );
+}
+
+#[tokio::test]
 async fn sending_a_draft_with_disallowed_recipients_keeps_the_draft() {
     let f = fx();
     let d = f
@@ -1231,6 +1269,61 @@ async fn create_draft_appends_to_drafts_with_the_default_signature() {
     assert_eq!((st.connects, st.logouts), (1, 1));
     drop(st);
     assert_eq!(f.changes(), vec![f.acc]);
+}
+
+#[tokio::test]
+async fn a_file_signature_is_read_fresh_and_a_missing_file_refuses_the_draft() {
+    let f = fx();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sig.html");
+    std::fs::write(&file, "<p>Alte Fassung</p>").unwrap();
+    let path = file.to_str().unwrap().to_string();
+    f.db.write(|c| {
+        let id = signatures::create(c, f.acc, "Datei", "Snapshot", None, 1)?;
+        signatures::set_file_path(c, id, Some(&path))
+    })
+    .unwrap();
+    std::fs::write(
+        &file,
+        "<html><body><p>Neue <b>Fassung</b></p></body></html>",
+    )
+    .unwrap();
+    f.svc
+        .create_draft(mail(f.acc, &["a@y.com"], &[], &[]), &f.g())
+        .await
+        .unwrap();
+    let body = text(&f.state().appended[0].2);
+    assert!(body.contains("<p>Neue <b>Fassung</b></p>"), "{body}");
+    assert!(
+        !body.contains("Snapshot") && !body.contains("Alte"),
+        "{body}"
+    );
+    std::fs::remove_file(&file).unwrap();
+    assert!(matches!(
+        f.svc
+            .create_draft(mail(f.acc, &["a@y.com"], &[], &[]), &f.g())
+            .await,
+        Err(ActionRefusal::Invalid(_))
+    ));
+    assert_eq!(f.state().appended.len(), 1);
+}
+
+#[tokio::test]
+async fn draft_text_formatting_reaches_the_html_part() {
+    let f = fx();
+    let mut m = mail(f.acc, &["a@y.com"], &[], &[]);
+    m.text = "## Termin\n\n**Freitag** um <u>10 Uhr</u>\n- Ort: Wien\n- Dauer: 1 h".into();
+    f.svc.create_draft(m, &f.g()).await.unwrap();
+    let body = text(&f.state().appended[0].2);
+    let flat = body.replace("=\r\n", "").replace("=3D", "=");
+    assert!(flat.contains("<h2>Termin</h2>"), "{body}");
+    assert!(
+        flat.contains("<strong>Freitag</strong> um <u>10 Uhr</u>"),
+        "{body}"
+    );
+    assert!(flat.contains("<ul>"), "{body}");
+    assert!(flat.contains("- Ort: Wien"), "{body}");
+    assert!(!flat.contains("**Freitag**"), "{body}");
 }
 
 #[tokio::test]

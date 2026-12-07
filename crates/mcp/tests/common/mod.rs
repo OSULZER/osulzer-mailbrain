@@ -220,9 +220,12 @@ async fn fx_with(migrate: bool) -> Fx {
             clients::revoke(c, gone.id, 11)?;
             accounts::set_permission_level(c, acc, 2)?;
             // back to the schema of version 17: no grants table (018) and the processed mark
-            // per mail (before 019)
+            // per mail (before 019), without the draft marking (020) and signature files (021)
             c.execute_batch(
-                "DROP TABLE client_account_access;
+                "ALTER TABLE accounts DROP COLUMN draft_unread;
+                 ALTER TABLE accounts DROP COLUMN draft_keyword;
+                 ALTER TABLE signatures DROP COLUMN file_path;
+                 DROP TABLE client_account_access;
                  DROP TABLE processed;
                  CREATE TABLE processed (
                    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,

@@ -66,6 +66,8 @@ export interface Signature {
   created_at: number;
   /** Where an imported signature came from; `null` for signatures typed in the app. */
   source: 'thunderbird' | 'outlook' | null;
+  /** A file the signature is read from each time a mail is composed; `null`: text and HTML above. */
+  file_path: string | null;
   /** Inline images stored with the signature. */
   image_count: number;
 }
@@ -145,6 +147,10 @@ export interface AccountSettings {
   instructions: string | null;
   /** Also set the IMAP keyword `$Bearbeitet` on the server. */
   processed_keyword: boolean;
+  /** Drafts stay unread on the server. */
+  draft_unread: boolean;
+  /** IMAP keyword set on every draft (a tag in Thunderbird); `null`: none. */
+  draft_keyword: string | null;
   /** Language of the texts Mailbrain adds to outgoing mail; `null`: like the UI. */
   mail_language: 'de' | 'en' | null;
 }
@@ -364,6 +370,9 @@ export const api = {
     invoke<AccountSettings>('set_account_instructions', { accountId: id, text }),
   setProcessedKeyword: (id: number, enabled: boolean) =>
     invoke<AccountSettings>('set_processed_keyword', { accountId: id, enabled }),
+  /** `keyword` `null` clears it. */
+  setDraftMarking: (id: number, unread: boolean, keyword: string | null) =>
+    invoke<AccountSettings>('set_draft_marking', { accountId: id, unread, keyword }),
   /** Marks every mail of the account without a processed mark (locally); answers how many. */
   markAllProcessed: (id: number) => invoke<number>('mark_all_processed', { accountId: id }),
   getIndexStatus: () => invoke<IndexOverview>('get_index_status'),
@@ -409,10 +418,12 @@ export const api = {
     invoke<AccountSettings>('set_display_name', { accountId: id, name }),
   setMailLanguage: (accountId: number, language: 'de' | 'en' | null) =>
     invoke<AccountSettings>('set_mail_language', { accountId, language }),
-  createSignature: (id: number, name: string, text: string, html: string | null) =>
-    invoke<AccountSettings>('create_signature', { accountId: id, name, text, html }),
-  updateSignature: (id: number, signatureId: number, name: string, text: string, html: string | null) =>
-    invoke<AccountSettings>('update_signature', { accountId: id, signatureId, name, text, html }),
+  /** `filePath`: read the signature from this file each time a mail is composed. */
+  createSignature: (id: number, name: string, text: string, html: string | null, filePath: string | null = null) =>
+    invoke<AccountSettings>('create_signature', { accountId: id, name, text, html, filePath }),
+  /** `filePath` `null` clears the file. */
+  updateSignature: (id: number, signatureId: number, name: string, text: string, html: string | null, filePath: string | null = null) =>
+    invoke<AccountSettings>('update_signature', { accountId: id, signatureId, name, text, html, filePath }),
   deleteSignature: (id: number, signatureId: number) =>
     invoke<AccountSettings>('delete_signature', { accountId: id, signatureId }),
   setDefaultSignature: (id: number, signatureId: number) =>

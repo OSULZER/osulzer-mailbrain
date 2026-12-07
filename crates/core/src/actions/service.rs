@@ -299,6 +299,19 @@ pub struct ActionService {
     style_hook: OnceLock<Arc<dyn Fn(i64) + Send + Sync>>,
 }
 
+/// The flags of an appended draft: `\\Draft`, `\\Seen` unless drafts stay unread, and the
+/// account's keyword.
+fn draft_flags(m: &accounts::DraftMarking) -> Vec<&str> {
+    let mut flags = vec!["\\Draft"];
+    if !m.unread {
+        flags.push(SEEN);
+    }
+    if let Some(k) = m.keyword.as_deref() {
+        flags.push(k);
+    }
+    flags
+}
+
 impl ActionService {
     /// `on_change(account_id)` is called after every server change (and when a folder needs
     /// to be re-read); the app wires it to an immediate sync and its status events.
@@ -469,15 +482,28 @@ impl ActionService {
         mut draft: NewDraft,
     ) -> Result<Option<i64>, ActionRefusal> {
         let account_id = account.id;
-        let folder = self
-            .read(move |c| lookup::role_folder(c, account_id, FolderRole::Drafts))
-            .await?
-            .ok_or(ActionRefusal::NoFolder("drafts"))?;
+        let (folder, marking) = self
+            .read(move |c| {
+                Ok((
+                    lookup::role_folder(c, account_id, FolderRole::Drafts)?,
+                    accounts::get_draft_marking(c, account_id)?,
+                ))
+            })
+            .await?;
+        let folder = folder.ok_or(ActionRefusal::NoFolder("drafts"))?;
         let password = self.password(account_id).await?;
         let mut conn = self.connect(account, &password).await?;
-        let r = conn
-            .append(&folder.path, &["\\Draft", SEEN], &composed.bytes)
-            .await;
+        let flags = draft_flags(&marking);
+        let mut r = conn.append(&folder.path, &flags, &composed.bytes).await;
+        if r.is_err() && marking.keyword.is_some() {
+            // A server that refuses the keyword still gets the draft, without it.
+            let without = accounts::DraftMarking {
+                keyword: None,
+                ..marking.clone()
+            };
+            let plain = draft_flags(&without);
+            r = conn.append(&folder.path, &plain, &composed.bytes).await;
+        }
         conn.logout().await;
         let appended = r.map_err(|e| self.refuse(account_id, e))?;
         draft.folder_id = Some(folder.id);

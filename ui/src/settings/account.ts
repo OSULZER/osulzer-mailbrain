@@ -7,14 +7,15 @@ import type { AccountContext, RunOptions, SectionBuilder } from './account-conte
 import { createFoldersSection } from './account-folders';
 import { createInstructionsSection } from './account-instructions';
 import { createKeywordSection } from './account-keyword';
+import { createDraftsSection } from './account-drafts';
 import { createRightsSections } from './account-rights';
 import { createSignaturesSection } from './account-signatures';
 
-export type AccountSectionKey = 'level' | 'sender' | 'smtp' | 'folders' | 'signatures' | 'recipients' | 'instructions' | 'keyword';
+export type AccountSectionKey = 'level' | 'sender' | 'smtp' | 'folders' | 'signatures' | 'recipients' | 'instructions' | 'keyword' | 'drafts';
 type Key = AccountSectionKey;
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
-const KEYS: Key[] = ['level', 'sender', 'smtp', 'folders', 'signatures', 'recipients', 'instructions', 'keyword'];
+const KEYS: Key[] = ['level', 'sender', 'smtp', 'folders', 'signatures', 'recipients', 'instructions', 'keyword', 'drafts'];
 export interface AccountPage {
   id: 'connection' | 'rights' | 'signatures' | 'folders' | 'instructions' | 'style' | 'keyword';
   /** The menu and title text, in the current language. */
@@ -29,7 +30,7 @@ export const ACCOUNT_PAGES: AccountPage[] = [
   { id: 'folders', label: () => t('account.page_folders'), sections: ['folders'] },
   { id: 'instructions', label: () => t('account.page_instructions'), sections: ['instructions'] },
   { id: 'style', label: () => t('account.page_style'), sections: [] },
-  { id: 'keyword', label: () => t('account.page_keyword'), sections: ['keyword'] },
+  { id: 'keyword', label: () => t('account.page_keyword'), sections: ['keyword', 'drafts'] },
 ];
 
 const SLICES: Record<Key, (s: AccountSettings) => unknown> = {
@@ -42,6 +43,7 @@ const SLICES: Record<Key, (s: AccountSettings) => unknown> = {
   recipients: (s) => s.allowed_recipients,
   instructions: (s) => s.instructions,
   keyword: (s) => s.processed_keyword,
+  drafts: (s) => [s.draft_unread, s.draft_keyword],
 };
 
 /** The account whose settings are shown. */
@@ -195,6 +197,7 @@ export function mountAccountSettings(
     folders: createFoldersSection(ctx),
     instructions: createInstructionsSection(ctx),
     keyword: createKeywordSection(ctx),
+    drafts: createDraftsSection(ctx),
   };
 
   function renderAll(): void {

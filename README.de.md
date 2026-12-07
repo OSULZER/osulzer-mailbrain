@@ -26,7 +26,12 @@ Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, mac
 - **Schreibstil:** je Konto eine formelle und eine persönliche Schreibanleitung aus deinen gesendeten
   Mails, damit Agents wie du schreiben
 - **Anweisungen für Agents**, allgemein und je Konto, die jeder Agent zu Beginn liest
-- Mehrere Signaturen je Konto, Übernahme aus Thunderbird und dem klassischen Outlook (Windows)
+- Mehrere Signaturen je Konto, Übernahme aus Thunderbird und dem klassischen Outlook (Windows),
+  oder eine Signatur, die bei jeder Mail aus einer `.html`- oder `.txt`-Datei gelesen wird
+- **Formatierte Entwürfe:** Agents können **fett**, *kursiv*, unterstrichen, Überschriften und
+  Listen verwenden
+- **Erkennbare Entwürfe:** je Konto können Entwürfe ungelesen bleiben und ein IMAP-Schlagwort
+  tragen (in Thunderbird ein farbiges Schlagwort)
 - Mehrere Konten, Gmail-Vorgabe, Start beim Anmelden (im Infobereich), automatische Updates von GitHub
   (signiert), Oberfläche auf Deutsch und Englisch
 
@@ -146,6 +151,25 @@ bestehende Einrichtungen weiter funktionieren.
 nichts gesendet; die Mail wird als Entwurf gespeichert, und die Antwort nennt die gesperrten Adressen.
 Agents können die Liste nicht ändern. Endgültig gelöscht wird nie etwas; der Papierkorb ist ein
 Verschieben in einen Ordner.
+
+## Entwürfe und Signaturen
+
+**Formatierung.** Der Text von `create_draft`, `reply_draft`, `send_email` und `forward_email`
+kann `**fett**`, `*kursiv*`, `<u>unterstrichen</u>`, Zeilen mit `#`, `##` oder `###` am Anfang als
+Überschriften, `- ` für Aufzählungen und `1. ` für nummerierte Listen enthalten. Mailbrain schickt
+einen HTML-Teil und einen Textteil ohne die Zeichen. Anderes HTML erscheint als Text. Ein
+Backslash lässt ein Zeichen stehen (`\*`).
+
+**Entwürfe von Agents** (**Einstellungen**, Kontoseite **Markierungen**): Mit **Entwürfe ungelesen
+ablegen** zeigen Mailprogramme sie fett und zählen sie am Ordner Entwürfe mit. Ein **Schlagwort für
+Entwürfe** wie `mailbrain` kommt an jeden Entwurf; legt man in Thunderbird ein Schlagwort mit
+demselben Namen an, erscheinen Agent-Entwürfe in dessen Farbe. Lehnt der Server das Schlagwort
+ab, wird der Entwurf ohne es abgelegt.
+
+**Signaturdatei.** Eine Signatur kann auf eine Datei zeigen (`.html`, `.htm` oder `.txt`, voller
+Pfad oder `~/…`). Mailbrain liest sie bei jeder Mail neu, Änderungen an der Datei gelten also
+sofort; Bilder neben der Datei (relative Pfade oder `file:`-Adressen) werden eingebettet. Lässt
+sich die Datei nicht lesen, lehnt Mailbrain den Entwurf ab, statt ihn ohne Signatur abzulegen.
 
 ## Schreibstil
 

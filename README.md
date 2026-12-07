@@ -24,7 +24,11 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
 - **Writing style:** a formal and an informal style guide per account, built from your sent mail, so
   agents write like you
 - **Instructions for agents**, general and per account, which every agent reads at the start
-- Several signatures per account, import from Thunderbird and classic Outlook (Windows)
+- Several signatures per account, import from Thunderbird and classic Outlook (Windows), or a
+  signature read from an `.html` / `.txt` file for every mail
+- **Formatted drafts:** agents can use **bold**, *italic*, underline, headings and lists
+- **Recognisable drafts:** per account, drafts can stay unread and carry an IMAP keyword (a
+  coloured tag in Thunderbird)
 - Several accounts, Gmail preset, start at login (in the tray), automatic updates from GitHub
   (signed), English and German user interface
 
@@ -135,6 +139,24 @@ keeps the level its account had before, so existing setups keep working.
 **Allowed recipients** list: full addresses or whole domains (`@example.com`). Otherwise nothing is
 sent; the mail is saved as a draft and the answer names the blocked addresses. Agents cannot change
 the list. Nothing is ever deleted for good; trash is a folder move.
+
+## Drafts and signatures
+
+**Formatting.** The text of `create_draft`, `reply_draft`, `send_email` and `forward_email` may use
+`**bold**`, `*italic*`, `<u>underline</u>`, lines starting with `#`, `##` or `###` for headings,
+`- ` for bullet lists and `1. ` for numbered lists. Mailbrain sends an HTML part and a plain-text
+part without the markers. Any other HTML is shown as text. A backslash keeps a marker as it is
+(`\*`).
+
+**Drafts by agents** (**Settings**, account page **Marks**): **Save drafts as unread** makes mail
+programs show them in bold and count them on the Drafts folder. A **Keyword for drafts** such as
+`mailbrain` is added to every draft; create a tag with the same name in Thunderbird and agent
+drafts show up in its colour. A server that refuses the keyword still gets the draft, without it.
+
+**Signature file.** A signature can point to a file (`.html`, `.htm` or `.txt`, full path or
+`~/…`). Mailbrain reads it for every mail, so changes to the file apply at once; images next to
+the file (relative paths or `file:` URLs) are sent inline. If the file cannot be read, the draft
+is refused instead of going out without the signature.
 
 ## Writing style
 

@@ -33,7 +33,7 @@ const B = acc(8, 'bea@c.at');
 
 const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
   display_name: null, smtp: null, signatures: [], allowed_recipients: [],
-  folder_roles: [], folders: [], instructions: null, processed_keyword: false, mail_language: null, ...over,
+  folder_roles: [], folders: [], instructions: null, processed_keyword: false, draft_unread: false, draft_keyword: null, mail_language: null, ...over,
 });
 const info = (over: Partial<LanguageInfo>): LanguageInfo => ({ setting: 'system', effective: 'de', system: 'en', ...over });
 

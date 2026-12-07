@@ -39,12 +39,14 @@ const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
   folders: [],
   instructions: null,
   processed_keyword: false,
+  draft_unread: false,
+  draft_keyword: null,
   mail_language: null,
   ...over,
 });
 
 const sig = (id: number, name: string) => ({
-  id, account_id: 8, name, text: `Gruß ${name}`, html: null, is_default: false, created_at: 1, image_count: 0, source: null,
+  id, account_id: 8, name, text: `Gruß ${name}`, html: null, is_default: false, created_at: 1, image_count: 0, source: null, file_path: null,
 });
 
 const SETTINGS: Record<number, AccountSettings> = {
@@ -126,7 +128,7 @@ test('the account choice at the top decides whose pages the menu shows', async (
   expect([...nav(root).querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Allgemein', 'Konten', 'anna@b.at']);
   const groupsOf = [...nav(root).querySelectorAll('.settings-nav-group')]
     .map((g) => [...g.querySelectorAll('button')].map((b) => b.textContent));
-  const seven = ['Verbindung & Absender', 'Rechte & Empfänger', 'Signaturen', 'Ordner', 'Anweisungen', 'Schreibstil', 'Bearbeitet-Markierung'];
+  const seven = ['Verbindung & Absender', 'Rechte & Empfänger', 'Signaturen', 'Ordner', 'Anweisungen', 'Schreibstil', 'Markierungen'];
   expect(groupsOf).toEqual([['Sprache', 'Start', 'Updates', 'Anhänge', 'Anweisungen für Agents', 'Sprachmodell'], ['Konten verwalten'], seven]);
   expect(nav(root).querySelector('#set-nav-8-keyword')).toBeNull();
   expect(current(root)).toBe('set-nav-accounts');

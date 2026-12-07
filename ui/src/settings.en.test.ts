@@ -15,7 +15,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const acc = { account_id: 7, address: 'anna@b.at', sync_state: 'idle' } as AccountStatus;
 const settings: AccountSettings = {
   display_name: null, smtp: null, signatures: [], allowed_recipients: [],
-  folder_roles: [], folders: [], instructions: null, processed_keyword: false, mail_language: null,
+  folder_roles: [], folders: [], instructions: null, processed_keyword: false, draft_unread: false, draft_keyword: null, mail_language: null,
 };
 
 beforeEach(() => {

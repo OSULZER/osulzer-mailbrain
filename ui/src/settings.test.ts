@@ -13,7 +13,7 @@ vi.mock('./api', async (importOriginal) => {
       setDefaultSignature: m(), addAllowedRecipient: m(), removeAllowedRecipient: m(),
       setFolderRole: m(), listSignatureCandidates: m(), importSignature: m(),
       getAttachmentSettings: m(), setAttachmentMaxMb: m(), setAttachmentSaveDir: m(), clearAttachmentCache: m(),
-      getInstructionsSettings: m(), setGeneralInstructions: m(), setAccountInstructions: m(), setProcessedKeyword: m(),
+      getInstructionsSettings: m(), setGeneralInstructions: m(), setAccountInstructions: m(), setProcessedKeyword: m(), setDraftMarking: m(),
       markAllProcessed: m(),
     },
   };
@@ -45,12 +45,14 @@ const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
   ],
   instructions: null,
   processed_keyword: false,
+  draft_unread: false,
+  draft_keyword: null,
   mail_language: null,
   ...over,
 });
 
 const sig = (id: number, name: string, over = {}) => ({
-  id, account_id: 7, name, text: `Gruß ${name}`, html: null, is_default: false, created_at: 1, image_count: 0, source: null, ...over,
+  id, account_id: 7, name, text: `Gruß ${name}`, html: null, is_default: false, created_at: 1, image_count: 0, source: null, file_path: null, ...over,
 });
 
 const att = (over: Partial<AttachmentSettings> = {}): AttachmentSettings => ({
@@ -112,7 +114,7 @@ test('loads the settings of the account and shows all sections', async () => {
   const titles = [...root.querySelectorAll('h2')].map((h) => h.textContent);
   expect(titles).toEqual([
     'Rechte der Agents', 'Absender', 'Postausgang (SMTP)', 'Ordner', 'Signaturen',
-    'Erlaubte Empfänger', 'Anweisungen', 'Bearbeitet-Markierung',
+    'Erlaubte Empfänger', 'Anweisungen', 'Bearbeitet-Markierung', 'Entwürfe von Agents',
   ]);
 });
 
@@ -241,7 +243,7 @@ test('signatures: add with name, text and optional HTML', async () => {
   vi.mocked(api.createSignature).mockResolvedValue(base({ signatures: [sig(1, 'Büro')] }));
   root.querySelector('.signature-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await settle();
-  expect(api.createSignature).toHaveBeenCalledWith(7, 'Büro', 'Mit Gruß', '<i>Gruß</i>');
+  expect(api.createSignature).toHaveBeenCalledWith(7, 'Büro', 'Mit Gruß', '<i>Gruß</i>', null);
   expect(root.querySelectorAll('li.sig')).toHaveLength(1);
   expect(root.querySelector('.signature-form')).toBeNull();
 });
@@ -283,7 +285,7 @@ test('signatures: empty HTML is sent as null; an error keeps the form open', asy
   vi.mocked(api.createSignature).mockRejectedValue('Bitte einen Signaturtext angeben.');
   root.querySelector('.signature-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await settle();
-  expect(api.createSignature).toHaveBeenCalledWith(7, 'X', '', null);
+  expect(api.createSignature).toHaveBeenCalledWith(7, 'X', '', null, null);
   expect(alerts(root)).toEqual(['Bitte einen Signaturtext angeben.']);
   expect(root.querySelector('.signature-form')).not.toBeNull();
 });
@@ -297,7 +299,7 @@ test('signatures: edit prefills the form and updates', async () => {
   vi.mocked(api.updateSignature).mockResolvedValue(base({ signatures: [sig(5, 'Neu')] }));
   root.querySelector('.signature-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await settle();
-  expect(api.updateSignature).toHaveBeenCalledWith(7, 5, 'Neu', 'Gruß Büro', '<b>x</b>');
+  expect(api.updateSignature).toHaveBeenCalledWith(7, 5, 'Neu', 'Gruß Büro', '<b>x</b>', null);
   expect(root.querySelector('.signature-form')).toBeNull();
 });
 
@@ -1299,4 +1301,38 @@ test('settings.ts never uses innerHTML', async () => {
     (await import('./settings/app.ts?raw')).default,
     (await import('./settings/page.ts?raw')).default,
   ]) expect(source).not.toMatch(/innerHTML/);
+});
+
+test('drafts by agents: unread and keyword are saved together; a blank keyword is null', async () => {
+  const { root } = await open(base({ draft_unread: false, draft_keyword: 'alt' }));
+  const sec = root.querySelector<HTMLElement>('section[aria-labelledby="set-drafts-title"]')!;
+  const unread = root.querySelector<HTMLInputElement>('#set-draft-unread')!;
+  const keyword = root.querySelector<HTMLInputElement>('#set-draft-keyword')!;
+  expect(unread.checked).toBe(false);
+  expect(keyword.value).toBe('alt');
+  expect(sec.textContent).toContain('Entwürfe ungelesen ablegen');
+  vi.mocked(api.setDraftMarking).mockResolvedValue(base({ draft_unread: true, draft_keyword: 'mailbrain' }));
+  unread.checked = true;
+  keyword.value = ' mailbrain ';
+  submitForm(sec);
+  await settle();
+  expect(api.setDraftMarking).toHaveBeenCalledWith(7, true, 'mailbrain');
+  expect(root.querySelector<HTMLInputElement>('#set-draft-keyword')!.value).toBe('mailbrain');
+  root.querySelector<HTMLInputElement>('#set-draft-keyword')!.value = '  ';
+  submitForm(root.querySelector<HTMLElement>('section[aria-labelledby="set-drafts-title"]')!);
+  await settle();
+  expect(api.setDraftMarking).toHaveBeenLastCalledWith(7, true, null);
+});
+
+test('signatures: a file path is sent and shown in the row', async () => {
+  const { root } = await open(base({ signatures: [sig(5, 'Datei', { file_path: '/Users/m/sig.html' })] }));
+  expect(sigSection(root).textContent).toContain('aus Datei: /Users/m/sig.html');
+  vi.mocked(api.updateSignature).mockResolvedValue(base({ signatures: [sig(5, 'Datei')] }));
+  root.querySelector<HTMLButtonElement>('#set-sig-5-edit')!.click();
+  const file = root.querySelector<HTMLInputElement>('#set-sig-file')!;
+  expect(file.value).toBe('/Users/m/sig.html');
+  file.value = ' ~/neu.html ';
+  root.querySelector('.signature-form')!.dispatchEvent(new Event('submit'));
+  await settle();
+  expect(api.updateSignature).toHaveBeenCalledWith(7, 5, 'Datei', 'Gruß Datei', null, '~/neu.html');
 });

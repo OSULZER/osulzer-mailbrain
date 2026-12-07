@@ -16,7 +16,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 
 const settings = (): AccountSettings => ({
   display_name: null, smtp: null, signatures: [], allowed_recipients: [], folder_roles: [], folders: [],
-  instructions: null, processed_keyword: false, mail_language: null,
+  instructions: null, processed_keyword: false, draft_unread: false, draft_keyword: null, mail_language: null,
 });
 
 const agent = (client_id: number, name: string, level: AgentAccess['level']): AgentAccess => ({ client_id, name, level });

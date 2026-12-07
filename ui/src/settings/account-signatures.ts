@@ -48,6 +48,9 @@ export function createSignaturesSection(ctx: AccountContext): SignaturesSection 
     text.value = existing?.text ?? '';
     const html = textArea(4);
     html.value = existing?.html ?? '';
+    const file = textInput();
+    file.placeholder = t('signatures.file_placeholder');
+    file.value = existing?.file_path ?? '';
     const cancel = button(t('common.cancel'));
     cancel.addEventListener('click', () => {
       editing = null;
@@ -62,17 +65,20 @@ export function createSignaturesSection(ctx: AccountContext): SignaturesSection 
       field(t('signatures.text'), text, 'set-sig-text'),
       field(t('signatures.html'), html, 'set-sig-html'),
       el('p', 'muted', t('signatures.html_hint')),
+      field(t('signatures.file'), file, 'set-sig-file'),
+      el('p', 'muted', t('signatures.file_hint')),
       actions,
     );
     form.addEventListener('submit', (ev) => {
       ev.preventDefault();
       if (save.disabled) return;
       const h = html.value.trim() === '' ? null : html.value;
+      const f = file.value.trim() === '' ? null : file.value.trim();
       save.disabled = true;
       void run(
         () => existing
-          ? api.updateSignature(accountId, existing.id, name.value, text.value, h)
-          : api.createSignature(accountId, name.value, text.value, h),
+          ? api.updateSignature(accountId, existing.id, name.value, text.value, h, f)
+          : api.createSignature(accountId, name.value, text.value, h, f),
         { keep: false, after: () => { editing = null; } },
       ).then((ok) => {
         if (!ok) save.disabled = false;
@@ -95,6 +101,7 @@ export function createSignaturesSection(ctx: AccountContext): SignaturesSection 
     if (sig.image_count > 0) head.append(el('span', 'muted', imageCount(sig.image_count)));
     if (sig.source) head.append(el('span', 'muted', t('signatures.imported_from', { source: SOURCE_LABELS[sig.source] })));
     li.append(head);
+    if (sig.file_path) li.append(el('p', 'muted', t('signatures.from_file', { path: sig.file_path })));
     const actions = el('div', 'actions');
     const edit = button(t('signatures.edit'));
     edit.id = `set-sig-${sig.id}-edit`;

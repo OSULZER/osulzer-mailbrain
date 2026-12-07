@@ -24,6 +24,8 @@ const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
   folders: [],
   instructions: null,
   processed_keyword: false,
+  draft_unread: false,
+  draft_keyword: null,
   mail_language: null,
   ...over,
 });
@@ -71,7 +73,7 @@ test('a command answer re-renders only mounted sections', async () => {
 test('ACCOUNT_PAGES covers every section once', () => {
   const all = ACCOUNT_PAGES.flatMap((p) => p.sections);
   expect([...all].sort()).toEqual(
-    ['folders', 'instructions', 'keyword', 'level', 'recipients', 'sender', 'signatures', 'smtp'],
+    ['drafts', 'folders', 'instructions', 'keyword', 'level', 'recipients', 'sender', 'signatures', 'smtp'],
   );
   expect(new Set(all).size).toBe(all.length);
   expect(ACCOUNT_PAGES.map((p) => p.id)).toEqual(['connection', 'rights', 'signatures', 'folders', 'instructions', 'style', 'keyword']);

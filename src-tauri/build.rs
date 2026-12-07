@@ -40,6 +40,7 @@ fn main() {
             "set_general_instructions",
             "set_account_instructions",
             "set_processed_keyword",
+            "set_draft_marking",
             "mark_all_processed",
             "get_style_settings",
             "set_style_generator",

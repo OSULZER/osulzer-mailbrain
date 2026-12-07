@@ -323,6 +323,62 @@ pub fn set_processed_keyword(c: &Connection, id: i64, on: bool) -> Result<()> {
     Ok(())
 }
 
+/// How drafts are stored on the server: without `\Seen` (unread) and with an optional IMAP
+/// keyword, so a mail client can tell agent drafts apart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct DraftMarking {
+    pub unread: bool,
+    pub keyword: Option<String>,
+}
+
+/// At most this many characters for a draft keyword.
+pub const DRAFT_KEYWORD_MAX: usize = 40;
+
+/// A usable IMAP keyword (RFC 3501 atom, no system flag): printable ASCII without spaces and
+/// without `(){%*"\]`, not starting with `\`. `None` when it is not.
+pub fn check_draft_keyword(k: &str) -> Option<String> {
+    let k = k.trim();
+    let ok = !k.is_empty()
+        && k.chars().count() <= DRAFT_KEYWORD_MAX
+        && !k.starts_with('\\')
+        && k.bytes()
+            .all(|b| (0x21..=0x7e).contains(&b) && !b"(){%*\"\\]".contains(&b));
+    ok.then(|| k.to_string())
+}
+
+pub fn get_draft_marking(c: &Connection, account_id: i64) -> Result<DraftMarking> {
+    c.query_row(
+        "SELECT draft_unread, draft_keyword FROM accounts WHERE id = ?1",
+        [account_id],
+        |r| {
+            Ok(DraftMarking {
+                unread: r.get(0)?,
+                keyword: r.get(1)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or(Error::NotFound)
+}
+
+/// The keyword must pass `check_draft_keyword`; a blank one clears it.
+pub fn set_draft_marking(c: &Connection, account_id: i64, m: &DraftMarking) -> Result<()> {
+    let keyword = match m.keyword.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(k) => Some(
+            check_draft_keyword(k).ok_or_else(|| Error::Invalid("draft keyword".to_string()))?,
+        ),
+    };
+    let n = c.execute(
+        "UPDATE accounts SET draft_unread = ?1, draft_keyword = ?2 WHERE id = ?3",
+        params![m.unread, keyword, account_id],
+    )?;
+    if n == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
 /// Startup cleanup: a `syncing` state left behind by a crash becomes `idle`.
 pub fn reset_syncing(c: &Connection) -> Result<()> {
     c.execute(
@@ -583,6 +639,63 @@ mod tests {
             assert!(!get(c, id)?.processed_keyword);
             assert!(matches!(
                 set_processed_keyword(c, 999, true),
+                Err(Error::NotFound)
+            ));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn draft_marking_defaults_set_and_checks() {
+        let db = Db::open_in_memory().unwrap();
+        db.write(|c| {
+            let id = insert(c, &new_account("a@x.de"), 1)?;
+            let other = insert(c, &new_account("b@x.de"), 1)?;
+            assert_eq!(get_draft_marking(c, id)?, DraftMarking::default());
+            let m = DraftMarking {
+                unread: true,
+                keyword: Some(" mailbrain ".into()),
+            };
+            set_draft_marking(c, id, &m)?;
+            assert_eq!(
+                get_draft_marking(c, id)?,
+                DraftMarking {
+                    unread: true,
+                    keyword: Some("mailbrain".into())
+                }
+            );
+            assert_eq!(get_draft_marking(c, other)?, DraftMarking::default());
+            // Blank clears the keyword.
+            set_draft_marking(
+                c,
+                id,
+                &DraftMarking {
+                    unread: true,
+                    keyword: Some("  ".into()),
+                },
+            )?;
+            assert_eq!(get_draft_marking(c, id)?.keyword, None);
+            for bad in ["zu prüfen", "a b", "\\Seen", "x(y", "a*", &"k".repeat(41)] {
+                assert!(
+                    matches!(
+                        set_draft_marking(
+                            c,
+                            id,
+                            &DraftMarking {
+                                unread: false,
+                                keyword: Some(bad.to_string())
+                            }
+                        ),
+                        Err(Error::Invalid(_))
+                    ),
+                    "{bad}"
+                );
+            }
+            assert_eq!(check_draft_keyword("$label4").as_deref(), Some("$label4"));
+            assert!(matches!(get_draft_marking(c, 999), Err(Error::NotFound)));
+            assert!(matches!(
+                set_draft_marking(c, 999, &DraftMarking::default()),
                 Err(Error::NotFound)
             ));
             Ok(())

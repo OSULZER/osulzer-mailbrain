@@ -56,6 +56,28 @@ fn apply_processed_keyword(
     account_settings(db, account_id)
 }
 
+/// Drafts unread and/or with a keyword; a blank keyword clears it.
+fn apply_draft_marking(
+    db: &Db,
+    account_id: i64,
+    unread: bool,
+    keyword: Option<&str>,
+) -> Result<AccountSettings, UiMessage> {
+    let keyword = keyword.map(str::trim).filter(|k| !k.is_empty());
+    if let Some(k) = keyword {
+        if accounts::check_draft_keyword(k).is_none() {
+            return Err(UiMessage::new(Code::DraftKeyword));
+        }
+    }
+    let marking = accounts::DraftMarking {
+        unread,
+        keyword: keyword.map(str::to_string),
+    };
+    db.write(|tx| accounts::set_draft_marking(tx, account_id, &marking))
+        .map_err(|e| user_error(&e))?;
+    account_settings(db, account_id)
+}
+
 /// Marks every mail of the account that has no processed mark yet, in one transaction with
 /// its activity row. Local only: no server keyword, even with the opt-in. Returns how many.
 fn mark_all_processed_body(db: &Db, account_id: i64, now: i64) -> Result<u32, UiMessage> {
@@ -111,6 +133,17 @@ pub async fn set_processed_keyword(
 ) -> Result<AccountSettings, UiMessage> {
     let db = state.db.clone();
     blocking_msg(move || apply_processed_keyword(&db, account_id, enabled)).await
+}
+
+#[tauri::command]
+pub async fn set_draft_marking(
+    account_id: i64,
+    unread: bool,
+    keyword: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<AccountSettings, UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || apply_draft_marking(&db, account_id, unread, keyword.as_deref())).await
 }
 
 /// „Bisherige Mails als bearbeitet markieren“: marks the account's existing mails as processed
@@ -181,6 +214,25 @@ mod tests {
             apply_mail_language(&db, 999, Some(Lang::De)).unwrap_err(),
             UiMessage::new(Code::NotFound)
         );
+    }
+
+    #[test]
+    fn draft_marking_setting() {
+        let (db, id) = setup();
+        let other = account(&db, "b@firma.at");
+        let s = account_settings(&db, id).unwrap();
+        assert!(!s.draft_unread);
+        assert_eq!(s.draft_keyword, None);
+        let s = apply_draft_marking(&db, id, true, Some(" mailbrain ")).unwrap();
+        assert!(s.draft_unread);
+        assert_eq!(s.draft_keyword.as_deref(), Some("mailbrain"));
+        assert!(!account_settings(&db, other).unwrap().draft_unread);
+        assert_eq!(
+            apply_draft_marking(&db, id, true, Some("zu prüfen")).unwrap_err(),
+            UiMessage::new(Code::DraftKeyword)
+        );
+        let s = apply_draft_marking(&db, id, false, Some("")).unwrap();
+        assert_eq!((s.draft_unread, s.draft_keyword), (false, None));
     }
 
     #[test]
