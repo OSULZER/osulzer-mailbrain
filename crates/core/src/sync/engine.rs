@@ -16,8 +16,8 @@ use crate::attachments::extract::{extract_text, is_eligible};
 use crate::db::attachments::sync_for_message;
 use crate::db::folders::{self, folder_syncs_mails, Folder, FolderRole};
 use crate::db::messages::{self, FetchTarget, NewMessage};
-use crate::db::queue::{self, STAGE_INDEX, STAGE_TEXT};
-use crate::db::settings;
+use crate::db::queue::{self, STAGE_INDEX, STAGE_SPAM, STAGE_TEXT};
+use crate::db::{settings, spam};
 use crate::mail::model::{FolderState, PartInfo, RemoteFolder, RemoteHeader};
 use crate::mail::parts::{
     bare_message_key, body_text, decode_part, is_bare, message_key, select_text_parts,
@@ -162,13 +162,15 @@ pub(super) async fn with_db<T: Send + 'static>(
         .map_err(SyncError::from)
 }
 
-/// Stores one batch of headers; queues the text stage where text is still missing.
+/// Stores one batch of headers; queues the text stage where text is still missing. With
+/// `spam_check`, a new mail that is neither read nor answered is also queued for the spam filter.
 fn store_headers(
     c: &Connection,
     folder_id: i64,
     uidvalidity: u32,
     headers: &[RemoteHeader],
     now: i64,
+    spam_check: bool,
 ) -> crate::Result<()> {
     // Read once per batch; the setting is decimal MB.
     let max_bytes = settings::attachment_max_bytes(c)?;
@@ -195,6 +197,9 @@ fn store_headers(
             references: h.references.clone(),
         };
         let (id, is_new) = messages::upsert_message(c, &new, now)?;
+        if spam_check && is_new && !h.flags.iter().any(|f| f == "\\Seen" || f == "\\Answered") {
+            queue::enqueue(c, "message", id, STAGE_SPAM)?;
+        }
         messages::upsert_location(c, id, folder_id, h.uid, &h.flags, &text_parts)?;
         sync_for_message(c, id, &h.parts, h.date, max_bytes, is_eligible)?;
         if text_parts.is_empty() {
@@ -448,12 +453,15 @@ impl<S: MailSource> SyncEngine<S> {
             id: folder_id,
             uidvalidity: state.uidvalidity,
         };
-        let (min, max, folder) = with_db(&self.db, move |db| {
+        let account_id = self.account_id;
+        let (min, max, folder, is_inbox) = with_db(&self.db, move |db| {
             db.read(|c| {
+                let inbox = folders::role_folder(c, account_id, FolderRole::Inbox)?;
                 Ok((
                     folders::min_uid(c, folder_id)?,
                     folders::max_uid(c, folder_id)?,
                     folders::get(c, folder_id)?,
+                    inbox.is_some_and(|(f, _)| f.id == folder_id) && spam::enabled(c, account_id)?,
                 ))
             })
         })
@@ -463,6 +471,9 @@ impl<S: MailSource> SyncEngine<S> {
             return Ok(());
         };
         let (synced, done) = (folder.synced_uidnext, folder.backfill_done);
+        // Only mail arriving after the first import is judged: `done` is the state at the start
+        // of the cycle, so every batch of the first import, the last one included, is excluded.
+        let spam_check = is_inbox && done;
 
         // New mails: down to the stored high-water mark. Only without one (first sync of this
         // UIDVALIDITY) the floor is derived from the local UIDs; the older walk covers the rest.
@@ -481,7 +492,7 @@ impl<S: MailSource> SyncEngine<S> {
             (None, None) => 1,
         };
         if !self
-            .fetch_range(key, top, floor, cancel, on_progress, report)
+            .fetch_range(key, top, floor, spam_check, cancel, on_progress, report)
             .await?
         {
             return Ok(());
@@ -497,7 +508,7 @@ impl<S: MailSource> SyncEngine<S> {
         // Older range: below the lowest local UID, or below the new range if nothing is local.
         let older_hi = min.map_or(floor.saturating_sub(1), |m| m.saturating_sub(1));
         if self
-            .fetch_range(key, older_hi, 1, cancel, on_progress, report)
+            .fetch_range(key, older_hi, 1, false, cancel, on_progress, report)
             .await?
         {
             with_db(&self.db, move |db| {
@@ -515,6 +526,7 @@ impl<S: MailSource> SyncEngine<S> {
         key: FolderKey,
         mut hi: u32,
         floor: u32,
+        spam_check: bool,
         cancel: &CancellationToken,
         on_progress: Progress<'_>,
         report: &mut CycleReport,
@@ -527,7 +539,16 @@ impl<S: MailSource> SyncEngine<S> {
             let headers = self.source.fetch_headers(lo, hi).await?;
             report.headers_fetched += headers.len() as u32;
             with_db(&self.db, move |db| {
-                db.write(|tx| store_headers(tx, key.id, key.uidvalidity, &headers, unix_now()))
+                db.write(|tx| {
+                    store_headers(
+                        tx,
+                        key.id,
+                        key.uidvalidity,
+                        &headers,
+                        unix_now(),
+                        spam_check,
+                    )
+                })
             })
             .await?;
             on_progress();
@@ -1753,8 +1774,8 @@ mod tests {
         db.write(|c| {
             let a = accounts::insert(c, &new_account("a@x.de"), 1)?;
             let f = folders::upsert(c, a, "INBOX", None)?;
-            store_headers(c, f, 1, &[header(2, "<2@x>"), bare_header(2)], 1)?;
-            store_headers(c, f, 1, &[bare_header(2)], 1)?;
+            store_headers(c, f, 1, &[header(2, "<2@x>"), bare_header(2)], 1, false)?;
+            store_headers(c, f, 1, &[bare_header(2)], 1, false)?;
             messages::delete_orphans(c)?;
             Ok(())
         })
@@ -1775,7 +1796,7 @@ mod tests {
             .write(|c| {
                 let a = accounts::insert(c, &new_account("a@x.de"), 1)?;
                 let f = folders::upsert(c, a, "INBOX", None)?;
-                store_headers(c, f, 1, &[h], 1)?;
+                store_headers(c, f, 1, &[h], 1, false)?;
                 Ok(c.query_row(
                     "SELECT in_reply_to_header, references_header FROM messages",
                     [],
@@ -1793,13 +1814,121 @@ mod tests {
             let a = accounts::insert(c, &new_account("a@x.de"), 1)?;
             let f = folders::upsert(c, a, "INBOX", None)?;
             let g = folders::upsert(c, a, "Archive", None)?;
-            store_headers(c, f, 1, &[bare_header(1), bare_header(2)], 1)?;
-            store_headers(c, g, 1, &[bare_header(1)], 1)?;
+            store_headers(c, f, 1, &[bare_header(1), bare_header(2)], 1, false)?;
+            store_headers(c, g, 1, &[bare_header(1)], 1, false)?;
             Ok(())
         })
         .unwrap();
         assert_eq!(count(&db, "SELECT COUNT(*) FROM messages"), 3);
         assert_eq!(count(&db, "SELECT COUNT(*) FROM message_locations"), 3);
+    }
+
+    const SPAM_QUEUED: &str = "SELECT COUNT(*) FROM index_queue WHERE stage = 'spam'";
+
+    /// Stores `headers` in a fresh inbox with the given flag; returns the db for counting.
+    fn store_in_inbox(batches: &[(&[RemoteHeader], bool)]) -> Db {
+        let db = Db::open_in_memory().unwrap();
+        db.write(|c| {
+            let a = accounts::insert(c, &new_account("a@x.de"), 1)?;
+            let f = folders::upsert(c, a, "INBOX", None)?;
+            for (headers, spam_check) in batches {
+                store_headers(c, f, 1, headers, 1, *spam_check)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn store_headers_queues_a_new_unread_mail_for_the_spam_filter() {
+        let db = store_in_inbox(&[(&[header(2, "<2@x>")], true)]);
+        assert_eq!(count(&db, SPAM_QUEUED), 1);
+    }
+
+    #[test]
+    fn store_headers_does_not_queue_for_the_spam_filter_when_not_asked() {
+        let db = store_in_inbox(&[(&[header(2, "<2@x>")], false)]);
+        assert_eq!(count(&db, SPAM_QUEUED), 0);
+    }
+
+    #[test]
+    fn store_headers_skips_read_and_answered_mail_for_the_spam_filter() {
+        let flagged = |uid, flag: &str| RemoteHeader {
+            flags: vec![flag.into()],
+            ..header(uid, &format!("<{uid}@x>"))
+        };
+        let seen = flagged(2, "\\Seen");
+        let answered = flagged(3, "\\Answered");
+        let db = store_in_inbox(&[(&[seen, answered], true)]);
+        assert_eq!(count(&db, SPAM_QUEUED), 0);
+    }
+
+    #[test]
+    fn store_headers_does_not_queue_a_known_mail_again() {
+        let h = header(2, "<2@x>");
+        let db = store_in_inbox(&[(&[h.clone()], false), (&[h], true)]);
+        assert_eq!(count(&db, SPAM_QUEUED), 0);
+    }
+
+    #[tokio::test]
+    async fn only_inbox_mail_arriving_after_the_first_import_is_queued_for_the_spam_filter() {
+        let src = FakeSource::with(vec![
+            ("INBOX", inbox(1..=450)),
+            (
+                "Archive",
+                FakeFolder {
+                    role: Some(FolderRole::Archive),
+                    ..FakeFolder::new(1..=3)
+                },
+            ),
+        ]);
+        let (db, mut e) = setup(&src);
+        let acc = e.account_id;
+        db.write(|c| crate::db::spam::set_enabled(c, acc, true))
+            .unwrap();
+        cycle(&mut e).await.unwrap();
+        // The first import (several batches, including the last one) queues nothing.
+        assert_eq!(count(&db, SPAM_QUEUED), 0);
+        {
+            let mut st = src.state();
+            st.folders
+                .get_mut("INBOX")
+                .unwrap()
+                .mails
+                .insert(451, mail(451));
+            st.folders
+                .get_mut("Archive")
+                .unwrap()
+                .mails
+                .insert(4, mail(4));
+        }
+        cycle(&mut e).await.unwrap();
+        assert_eq!(count(&db, SPAM_QUEUED), 1);
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) FROM index_queue q JOIN message_locations l
+                   ON l.message_id = q.object_id JOIN folders f ON f.id = l.folder_id
+                 WHERE q.stage = 'spam' AND f.path = 'INBOX' AND l.uid = 451"
+            ),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_switched_off_filter_queues_nothing_from_the_sync() {
+        let src = FakeSource::with(vec![("INBOX", inbox(1..=3))]);
+        let (db, mut e) = setup(&src);
+        cycle(&mut e).await.unwrap();
+        src.state()
+            .folders
+            .get_mut("INBOX")
+            .unwrap()
+            .mails
+            .insert(4, mail(4));
+        cycle(&mut e).await.unwrap();
+        assert_eq!(count(&db, SPAM_QUEUED), 0);
     }
 
     #[tokio::test]
