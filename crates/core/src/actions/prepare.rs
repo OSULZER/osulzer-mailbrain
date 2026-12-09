@@ -76,6 +76,11 @@ fn resolve_signature(
 }
 
 fn parts(c: &Connection, s: &signatures::Signature) -> crate::Result<SignatureParts> {
+    if let Some(path) = s.file_path.as_deref() {
+        // Read fresh each time; an unreadable file refuses the mail instead of sending it
+        // without the signature the user chose.
+        return crate::signature_file::load(path);
+    }
     Ok(SignatureParts {
         text: s.text.clone(),
         html: s.html.clone(),

@@ -55,6 +55,7 @@ fn migration_list() -> Vec<M<'static>> {
         M::up(include_str!("migrations/018_agent_access.sql")),
         M::up(include_str!("migrations/019_processed_per_account.sql")),
         M::up(include_str!("migrations/020_agent_keyword.sql")),
+        M::up(include_str!("migrations/021_signature_file.sql")),
     ]
 }
 
@@ -1013,7 +1014,7 @@ mod tests {
         db_at_version(&path, 19);
         assert_eq!(schema_version_of(&path), "19");
         let db = Db::open(&path).unwrap();
-        assert_eq!(schema_version_of(&path), "20");
+        assert_eq!(schema_version_of(&path), "21");
         assert_eq!(
             db.read(|c| accounts::get(c, 1)).unwrap().agent_keyword,
             None
@@ -1044,7 +1045,7 @@ mod tests {
             )
             .unwrap();
         let db = Db::open(&path).unwrap();
-        assert_eq!(schema_version_of(&path), "20");
+        assert_eq!(schema_version_of(&path), "21");
         let rows: Vec<(i64, i64, Option<String>, String, i64)> = db
             .read(|c| {
                 let mut stmt = c.prepare(

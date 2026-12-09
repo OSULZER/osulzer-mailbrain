@@ -51,7 +51,7 @@ const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
 });
 
 const sig = (id: number, name: string, over = {}) => ({
-  id, account_id: 7, name, text: `Gruß ${name}`, html: null, is_default: false, created_at: 1, image_count: 0, source: null, ...over,
+  id, account_id: 7, name, text: `Gruß ${name}`, html: null, is_default: false, created_at: 1, image_count: 0, source: null, file_path: null, ...over,
 });
 
 const att = (over: Partial<AttachmentSettings> = {}): AttachmentSettings => ({
@@ -242,7 +242,7 @@ test('signatures: add with name, text and optional HTML', async () => {
   vi.mocked(api.createSignature).mockResolvedValue(base({ signatures: [sig(1, 'Büro')] }));
   root.querySelector('.signature-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await settle();
-  expect(api.createSignature).toHaveBeenCalledWith(7, 'Büro', 'Mit Gruß', '<i>Gruß</i>');
+  expect(api.createSignature).toHaveBeenCalledWith(7, 'Büro', 'Mit Gruß', '<i>Gruß</i>', null);
   expect(root.querySelectorAll('li.sig')).toHaveLength(1);
   expect(root.querySelector('.signature-form')).toBeNull();
 });
@@ -284,7 +284,7 @@ test('signatures: empty HTML is sent as null; an error keeps the form open', asy
   vi.mocked(api.createSignature).mockRejectedValue('Bitte einen Signaturtext angeben.');
   root.querySelector('.signature-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await settle();
-  expect(api.createSignature).toHaveBeenCalledWith(7, 'X', '', null);
+  expect(api.createSignature).toHaveBeenCalledWith(7, 'X', '', null, null);
   expect(alerts(root)).toEqual(['Bitte einen Signaturtext angeben.']);
   expect(root.querySelector('.signature-form')).not.toBeNull();
 });
@@ -298,7 +298,7 @@ test('signatures: edit prefills the form and updates', async () => {
   vi.mocked(api.updateSignature).mockResolvedValue(base({ signatures: [sig(5, 'Neu')] }));
   root.querySelector('.signature-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await settle();
-  expect(api.updateSignature).toHaveBeenCalledWith(7, 5, 'Neu', 'Gruß Büro', '<b>x</b>');
+  expect(api.updateSignature).toHaveBeenCalledWith(7, 5, 'Neu', 'Gruß Büro', '<b>x</b>', null);
   expect(root.querySelector('.signature-form')).toBeNull();
 });
 
@@ -316,6 +316,19 @@ test('saving an edited signature twice sends one update', async () => {
   release(base({ signatures: [sig(5, 'Büro')] }));
   await settle();
   expect(api.updateSignature).toHaveBeenCalledTimes(1);
+});
+
+test('signatures: a file path is sent and shown in the row', async () => {
+  const { root } = await open(base({ signatures: [sig(5, 'Datei', { file_path: '/Users/m/sig.html' })] }));
+  expect(sigSection(root).textContent).toContain('aus Datei: /Users/m/sig.html');
+  vi.mocked(api.updateSignature).mockResolvedValue(base({ signatures: [sig(5, 'Datei')] }));
+  root.querySelector<HTMLButtonElement>('#set-sig-5-edit')!.click();
+  const file = root.querySelector<HTMLInputElement>('#set-sig-file')!;
+  expect(file.value).toBe('/Users/m/sig.html');
+  file.value = ' ~/neu.html ';
+  root.querySelector('.signature-form')!.dispatchEvent(new Event('submit'));
+  await settle();
+  expect(api.updateSignature).toHaveBeenCalledWith(7, 5, 'Datei', 'Gruß Datei', null, '~/neu.html');
 });
 
 test('signatures: delete needs an inline confirmation', async () => {

@@ -45,7 +45,7 @@ const base = (over: Partial<AccountSettings> = {}): AccountSettings => ({
 });
 
 const sig = (id: number, name: string) => ({
-  id, account_id: 8, name, text: `Gruß ${name}`, html: null, is_default: false, created_at: 1, image_count: 0, source: null,
+  id, account_id: 8, name, text: `Gruß ${name}`, html: null, is_default: false, created_at: 1, image_count: 0, source: null, file_path: null,
 });
 
 const SETTINGS: Record<number, AccountSettings> = {

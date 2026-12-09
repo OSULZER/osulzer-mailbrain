@@ -10,6 +10,7 @@ pub mod llm;
 pub mod mail;
 pub mod query;
 pub mod secrets;
+pub mod signature_file;
 pub mod signature_import;
 pub mod status;
 pub mod style;

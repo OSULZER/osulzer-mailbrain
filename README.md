@@ -18,7 +18,7 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
 - **MCP server for agents:** 22 tools to search, list, read mails, threads and attachments, create
   drafts and replies, send, forward with attachments, move, archive, trash, flag and mark as processed
 - **Agent mail stands out in your mail program:** drafts written by an agent are stored unread, and you can name a keyword per mailbox that Mailbrain adds to agent drafts and to the Sent copy of agent mail
-- **Basic formatting in agent mail:** agents can set bold (`**…**`), italic (`*…*`), underline (`<u>…</u>`) and headings (`#`, `##`, `###`); the mail carries it as real formatting, and the plain-text version comes without the markers
+- **Basic formatting in agent mail:** agents can set bold (`**…**`), italic (`*…*`), underline (`<u>…</u>`), headings (`#`, `##`, `###`) and bullet or numbered lists (`- `, `1. `); the mail carries it as real formatting, and the plain-text version comes without the markers
 - **Permission levels per agent and account** (no access, read only, drafts, full) and a list of
   **allowed recipients**: agents never send to anyone else
 - **Activity log** with the agent's name for every call; moves, archiving, trash and flags can be
@@ -26,7 +26,10 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
 - **Writing style:** a formal and an informal style guide per account, built from your sent mail, so
   agents write like you
 - **Instructions for agents**, general and per account, which every agent reads at the start
-- Several signatures per account, import from Thunderbird and classic Outlook (Windows)
+- Several signatures per account, import from Thunderbird and classic Outlook (Windows), or a
+  signature read from an `.html` / `.txt` file for every mail: changes to the file apply at once,
+  images in the file's folder are sent inline, and a file that cannot be read refuses the mail
+  instead of sending it without the signature
 - Several accounts, Gmail preset, start at login (in the tray), automatic updates from GitHub
   (signed), English and German user interface
 

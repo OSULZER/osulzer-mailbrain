@@ -220,9 +220,11 @@ async fn fx_with(migrate: bool) -> Fx {
             clients::revoke(c, gone.id, 11)?;
             accounts::set_permission_level(c, acc, 2)?;
             // back to the schema of version 17: no grants table (018) and the processed mark
-            // per mail (before 019) and no agent keyword column (before 020)
+            // per mail (before 019), no agent keyword column (before 020) and no signature
+            // files (before 021)
             c.execute_batch(
                 "ALTER TABLE accounts DROP COLUMN agent_keyword;
+                 ALTER TABLE signatures DROP COLUMN file_path;
                  DROP TABLE client_account_access;
                  DROP TABLE processed;
                  CREATE TABLE processed (
