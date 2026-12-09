@@ -5,6 +5,7 @@ pub(crate) mod allowed;
 pub mod compose;
 pub mod imap_actions;
 pub(crate) mod lookup;
+pub(crate) mod markup;
 pub(crate) mod prepare;
 pub mod refusal;
 pub mod results;

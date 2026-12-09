@@ -54,7 +54,11 @@ pub(super) struct CreateDraftParams {
     bcc: Option<Vec<String>>,
     /// Subject line.
     subject: String,
-    /// Plain text of the email; Mailbrain adds the signature.
+    /// Text of the email; Mailbrain adds the signature. Formatting: **bold**, *italic*,
+    /// <u>underline</u> (each opened and closed on one line, around whole words), and lines
+    /// starting with "# ", "## " or "### " as headings. Write \* for a literal asterisk and
+    /// \# for a literal # at the start of a line. Nothing else is formatted: no lists, links,
+    /// code or _underscores_. The plain-text version of the mail comes without the markers.
     text: String,
     /// "default" (the account's default signature; the default), "none", or a signature id
     /// from list_accounts.
@@ -67,7 +71,9 @@ pub(super) struct CreateDraftParams {
 pub(super) struct ReplyDraftParams {
     /// message_id of the email to answer, from search_emails, list_emails or get_email.
     message_id: i64,
-    /// Plain text of the reply; Mailbrain adds the signature and quotes the original below.
+    /// Text of the reply; Mailbrain adds the signature and quotes the original below.
+    /// Formatting as in create_draft: **bold**, *italic*, <u>underline</u>, "# " to "### "
+    /// headings, \* and \# for the literal characters; nothing else.
     text: String,
     /// Also address the original's other recipients in Cc (default false: only the sender).
     reply_all: Option<bool>,
@@ -96,7 +102,9 @@ pub(super) struct SendEmailParams {
     bcc: Option<Vec<String>>,
     /// New email: subject line.
     subject: Option<String>,
-    /// New email: plain text; Mailbrain adds the signature.
+    /// New email: text; Mailbrain adds the signature. Formatting as in create_draft:
+    /// **bold**, *italic*, <u>underline</u>, "# " to "### " headings, \* and \# for the
+    /// literal characters; nothing else.
     text: Option<String>,
     /// New email: "default" (the account's default signature; the default), "none", or a
     /// signature id from list_accounts.
@@ -161,7 +169,7 @@ pub(super) struct ForwardEmailParams {
     /// Bcc addresses (default none).
     bcc: Option<Vec<String>>,
     /// Your own accompanying text above the forwarded message; may be empty. Mailbrain adds
-    /// the signature and the original below.
+    /// the signature and the original below. Formatting as in create_draft.
     text: String,
     /// "default" (the account's default signature; the default), "none", or a signature id
     /// from list_accounts.
