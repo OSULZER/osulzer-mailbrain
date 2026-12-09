@@ -324,12 +324,10 @@ pub fn compose(o: Outgoing, now: i64) -> crate::Result<Composed> {
         return Err(invalid("at least one recipient is required"));
     }
 
-    let mut text = normalize_newlines(&o.text);
-    let mut html = String::new();
+    // Only the agent's own text may carry markup; signature, quote and forward block are literal.
+    let super::markup::Rendered { mut html, mut text } =
+        super::markup::render(&normalize_newlines(&o.text));
     let mut images: Vec<InlineImage> = Vec::new();
-    for p in text.split("\n\n").filter(|p| !p.trim().is_empty()) {
-        html.push_str(&format!("<p>{}</p>\n", html_lines(p.trim_matches('\n'))));
-    }
     if let Some(sig) = o.signature {
         for i in &sig.images {
             check_image(i)?;
@@ -865,6 +863,70 @@ mod tests {
         );
         assert!(html.contains("<div>a &lt;b&gt; &amp; c</div>"), "{html}");
         assert!(text.contains("<script>alert(1)</script>"));
+    }
+
+    #[test]
+    fn agent_text_markup_is_formatted_in_html_and_removed_from_plain() {
+        let mut o = base();
+        o.text =
+            "# Angebot\n\nDas ist **wichtig** und *dringend*, <u>bitte</u> lesen.\n2 * 3 * 4"
+                .into();
+        let (text, html) = decoded_parts(&s(&compose(o, 0).unwrap()));
+        assert!(html.contains("<h1>Angebot</h1>"), "{html}");
+        assert!(
+            html.contains(
+                "<p>Das ist <strong>wichtig</strong> und <em>dringend</em>, <u>bitte</u> lesen.<br>2 * 3 * 4</p>"
+            ),
+            "{html}"
+        );
+        assert!(
+            text.starts_with("Angebot\n\nDas ist wichtig und dringend, bitte lesen.\n2 * 3 * 4"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn markup_in_signature_and_quote_stays_literal() {
+        let mut o = base();
+        o.text = "**ok**".into();
+        o.signature = Some(SignatureParts {
+            text: "*Olli* **GmbH**".into(),
+            html: None,
+            images: vec![],
+        });
+        o.reply = Some(ReplyContext {
+            message_id_header: None,
+            parent_references: None,
+            parent_in_reply_to: None,
+            date: None,
+            from: None,
+            quoted_text: "# alt\n**fremd** <u>x</u>".into(),
+        });
+        let (text, html) = decoded_parts(&s(&compose(o, 0).unwrap()));
+        assert!(html.contains("<strong>ok</strong>"), "{html}");
+        assert!(html.contains("*Olli* **GmbH**"), "{html}");
+        assert!(
+            html.contains("# alt<br>**fremd** &lt;u&gt;x&lt;/u&gt;"),
+            "{html}"
+        );
+        assert!(!html.contains("<h1>"), "{html}");
+        assert!(text.contains("*Olli* **GmbH**"), "{text}");
+        assert!(text.contains("> # alt\n> **fremd** <u>x</u>"), "{text}");
+    }
+
+    #[test]
+    fn markup_in_a_forwarded_mail_stays_literal() {
+        let mut o = base();
+        o.text = "*siehe unten*".into();
+        let mut f = fwd();
+        f.text = "# alt\n**fremd**".into();
+        o.forward = Some(f);
+        let (text, html) = decoded_parts(&s(&compose(o, 0).unwrap()));
+        assert!(html.contains("<em>siehe unten</em>"), "{html}");
+        assert!(html.contains("# alt<br>**fremd**"), "{html}");
+        assert!(!html.contains("<strong>"), "{html}");
+        assert!(text.starts_with("siehe unten\n"), "{text}");
+        assert!(text.contains("# alt\n**fremd**"), "{text}");
     }
 
     #[test]

@@ -18,6 +18,7 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
 - **MCP server for agents:** 22 tools to search, list, read mails, threads and attachments, create
   drafts and replies, send, forward with attachments, move, archive, trash, flag and mark as processed
 - **Agent mail stands out in your mail program:** drafts written by an agent are stored unread, and you can name a keyword per mailbox that Mailbrain adds to agent drafts and to the Sent copy of agent mail
+- **Basic formatting in agent mail:** agents can set **bold**, *italic*, underline (`<u>…</u>`) and headings (`#`, `##`, `###`); the mail carries it as real formatting, and the plain-text version comes without the markers
 - **Permission levels per agent and account** (no access, read only, drafts, full) and a list of
   **allowed recipients**: agents never send to anyone else
 - **Activity log** with the agent's name for every call; moves, archiving, trash and flags can be
