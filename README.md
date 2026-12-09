@@ -23,6 +23,7 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
   **allowed recipients**: agents never send to anyone else
 - **Activity log** with the agent's name for every call; moves, archiving, trash and flags can be
   undone for 7 days
+- **Spam filter** (a switch per mailbox, off by default): mail that newly arrives in the inbox is judged by the language model endpoint from the settings (OpenAI-compatible, e.g. a local LM Studio), never older mail and never mail already read or answered elsewhere; the model gets sender, subject and the first 2,000 characters or so, no attachments, and the settings warn when the endpoint is not on a private host. Senders you have written to are never checked, and only the verdict "spam" moves a mail (into a spam folder you can choose per mailbox), while "unsure" leaves it. Every move is in the activity log with the model's reason; "Not spam" there brings the mail back within 7 days and makes the sender known. The home page counts today's moves, and an optional sound plays when mail was moved
 - **Writing style:** a formal and an informal style guide per account, built from your sent mail, so
   agents write like you
 - **Instructions for agents**, general and per account, which every agent reads at the start

@@ -25,6 +25,7 @@ Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, mac
   **erlaubter Empfänger**: An andere senden Agents nie
 - **Aktivitätsprotokoll** mit dem Namen des Agents bei jedem Aufruf; Verschieben, Archivieren,
   Papierkorb und Markierungen lassen sich 7 Tage lang rückgängig machen
+- **Spam-Filter** (ein Schalter je Postfach, standardmäßig aus): Mail, die neu im Posteingang ankommt, beurteilt der Sprachmodell-Endpunkt aus den Einstellungen (OpenAI-kompatibel, z. B. ein lokales LM Studio), nie ältere Mails und nie Mails, die anderswo schon gelesen oder beantwortet wurden; das Modell bekommt Absender, Betreff und etwa die ersten 2.000 Zeichen, keine Anhänge, und die Einstellungen warnen, wenn der Endpunkt nicht auf einem privaten Host liegt. Absender, an die du geschrieben hast, werden nie geprüft, und nur das Urteil „Spam“ verschiebt eine Mail (in einen Spam-Ordner, den du je Postfach wählen kannst), bei „unsicher“ bleibt sie liegen. Jede Verschiebung steht mit der Begründung des Modells im Aktivitätsprotokoll; „Kein Spam“ holt die Mail dort innerhalb von 7 Tagen zurück und macht den Absender bekannt. Die Startseite zählt die Verschiebungen von heute, optional spielt ein Ton, wenn Mail verschoben wurde
 - **Schreibstil:** je Konto eine formelle und eine persönliche Schreibanleitung aus deinen gesendeten
   Mails, damit Agents wie du schreiben
 - **Anweisungen für Agents**, allgemein und je Konto, die jeder Agent zu Beginn liest
