@@ -79,12 +79,14 @@ pub fn moved_before(c: &Connection, account_id: i64, message_id_header: &str) ->
     )?)
 }
 
-/// Marks the moves matching `where_clause` as taken back and remembers their senders.
+/// Marks the moves matching `where_clause` as taken back and remembers their senders. An
+/// empty sender (a mail without From) is never remembered: it would exempt every such mail.
 fn take_back(c: &Connection, where_clause: &str, p: impl rusqlite::Params + Copy) -> Result<()> {
     c.execute(
         &format!(
             "INSERT OR IGNORE INTO spam_known_senders (account_id, addr)
-             SELECT account_id, from_addr FROM spam_moves WHERE {where_clause}"
+             SELECT account_id, from_addr FROM spam_moves
+             WHERE ({where_clause}) AND from_addr <> ''"
         ),
         p,
     )?;
@@ -108,9 +110,13 @@ pub fn take_back_by_activity(c: &Connection, activity_id: i64) -> Result<()> {
 }
 
 /// The address is known when the user took a mail of it back, it is an own account address, or
-/// the user wrote to it (To/Cc of a mail in the Sent folder of any account).
+/// the user wrote to it (To/Cc of a mail in the Sent folder of any account). An empty address
+/// is never known.
 pub fn is_known_sender(c: &Connection, account_id: i64, addr: &str) -> Result<bool> {
     let addr = norm(addr);
+    if addr.is_empty() {
+        return Ok(false);
+    }
     let found: bool = c.query_row(
         "SELECT EXISTS (SELECT 1 FROM spam_known_senders WHERE account_id = ?1 AND addr = ?2)
              OR EXISTS (SELECT 1 FROM accounts WHERE lower(trim(address)) = ?2)",
@@ -273,6 +279,37 @@ mod tests {
                 |r| r.get(0),
             )?;
             assert_eq!(n, 2);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn an_empty_sender_is_never_learnt_or_known() {
+        let db = Db::open_in_memory().unwrap();
+        let (a, _) = two_accounts(&db);
+        db.write(|c| {
+            record_move(c, &mv(a, "<1@x>", "", 10, 5))?;
+            record_move(c, &mv(a, "<2@x>", "  ", 10, 6))?;
+            take_back_by_header(c, a, "<1@x>")?;
+            take_back_by_activity(c, 6)?;
+            let learnt: i64 =
+                c.query_row("SELECT COUNT(*) FROM spam_known_senders", [], |r| r.get(0))?;
+            assert_eq!(learnt, 0);
+            // The moves themselves are still marked as taken back.
+            let back: i64 = c.query_row(
+                "SELECT COUNT(*) FROM spam_moves WHERE taken_back = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(back, 2);
+            // Even a stored empty address (from an older build) does not count.
+            c.execute(
+                "INSERT INTO spam_known_senders (account_id, addr) VALUES (?1, '')",
+                [a],
+            )?;
+            assert!(!is_known_sender(c, a, "")?);
+            assert!(!is_known_sender(c, a, "   ")?);
             Ok(())
         })
         .unwrap();

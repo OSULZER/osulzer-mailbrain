@@ -6,6 +6,7 @@
 //! Nothing here logs. An entry's error text is a fixed text or the endpoint's error kind,
 //! never mail content or the API key.
 
+use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -107,6 +108,32 @@ fn complete(c: &Connection, id: i64) -> Result<Next> {
     Ok(Next::Done)
 }
 
+/// Records a failed attempt; the retry time counts from now (a pass can take long).
+fn fail(c: &Connection, id: i64, err: &str) -> Result<()> {
+    queue::fail(c, OBJECT, id, STAGE_SPAM, err, unix_now())
+}
+
+/// Like `queue::next_due` for the spam stage, without the entries that wait for their text
+/// (no body yet, text stage entry with attempts left): they would take up the pass's slots.
+fn next_ready(c: &Connection, now: i64) -> Result<Vec<i64>> {
+    let mut st = c.prepare(
+        "SELECT q.object_id FROM index_queue q
+         WHERE q.stage = ?1 AND q.attempts < ?2 AND q.next_attempt_at <= ?3
+           AND NOT EXISTS (
+             SELECT 1 FROM messages m JOIN index_queue t
+               ON t.object_type = 'message' AND t.object_id = m.id AND t.stage = ?4
+             WHERE m.id = q.object_id AND m.body_text IS NULL AND t.attempts < ?2)
+         ORDER BY q.priority DESC, q.id DESC LIMIT ?5",
+    )?;
+    let ids = st
+        .query_map(
+            rusqlite::params![STAGE_SPAM, MAX_ATTEMPTS, now, STAGE_TEXT, PASS_LIMIT],
+            |r| r.get(0),
+        )?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(ids)
+}
+
 /// Steps 1 to 6 of a pass for one entry, in one write transaction: completes or takes back
 /// what needs no verdict, leaves what is not ready, else returns what to ask.
 fn decide(c: &Connection, id: i64) -> Result<Next> {
@@ -187,14 +214,8 @@ fn still_there(c: &Connection, id: i64, m: &Candidate) -> Result<bool> {
 }
 
 /// The activity row, the move record and the completed entry, in one transaction.
-fn record(
-    c: &Connection,
-    id: i64,
-    m: &Candidate,
-    reason: &str,
-    o: &ActionOutcome,
-    now: i64,
-) -> Result<()> {
+fn record(c: &Connection, id: i64, m: &Candidate, reason: &str, o: &ActionOutcome) -> Result<()> {
+    let now = unix_now();
     let activity_id = activity::append(
         c,
         &NewActivity {
@@ -237,7 +258,7 @@ enum Handled {
     Waiting,
     /// Moved to the junk folder of this account.
     Moved(i64),
-    /// The endpoint failed: the pass ends.
+    /// The endpoint failed or the worker shuts down: the pass ends.
     Stop,
 }
 
@@ -272,8 +293,8 @@ async fn handle(
     secrets: &dyn SecretStore,
     actions: &ActionService,
     id: i64,
-    now: i64,
     key: &mut Option<Option<String>>,
+    cancel: &CancellationToken,
 ) -> std::result::Result<Handled, Fault> {
     let m = match write(db, move |c| decide(c, id)).await? {
         Next::Done => return Ok(Handled::Skipped),
@@ -293,14 +314,18 @@ async fn handle(
         m.text.as_deref(),
         m.lang,
     );
-    let judged = match llm::chat(&ep, SYSTEM_PROMPT, &user, CHAT_TIMEOUT).await {
+    // A shutdown may end the wait for the model (nothing has changed yet); once the answer is
+    // in, the mail is seen through to its record.
+    let answer = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Ok(Handled::Stop),
+        r = llm::chat(&ep, SYSTEM_PROMPT, &user, CHAT_TIMEOUT) => r,
+    };
+    let judged = match answer {
         Ok(answer) => parse(&answer),
         Err(e) => {
             let err = e.to_string();
-            write(db, move |c| {
-                queue::fail(c, OBJECT, id, STAGE_SPAM, &err, now)
-            })
-            .await?;
+            write(db, move |c| fail(c, id, &err)).await?;
             return Ok(Handled::Stop);
         }
     };
@@ -329,20 +354,22 @@ async fn handle(
         Ok(o) => {
             let account_id = o.account_id;
             let reason = judged.reason;
-            let written = write(db, move |c| record(c, id, &m, &reason, &o, now)).await;
+            let written = write(db, move |c| record(c, id, &m, &reason, &o)).await;
             if written.is_err() {
                 // The move is done and is not repeated; without the entry the mail is not
-                // judged again. Its activity row is lost (nothing to undo from the app).
+                // judged again. Its activity row is lost, so say so (no mail content).
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "spam filter: message {id} was moved to the junk folder, but its activity \
+                     row could not be written"
+                );
                 let _ = write(db, move |c| queue::complete(c, OBJECT, id, STAGE_SPAM)).await;
             }
             Ok(Handled::Moved(account_id))
         }
         Err(refusal) => {
             let err = format!("move refused: {}", refusal.message().code.as_str());
-            write(db, move |c| {
-                queue::fail(c, OBJECT, id, STAGE_SPAM, &err, now)
-            })
-            .await?;
+            write(db, move |c| fail(c, id, &err)).await?;
             Ok(Handled::Skipped)
         }
     }
@@ -362,18 +389,20 @@ async fn pass(
     actions: &ActionService,
     now: i64,
     on_moved: &(dyn Fn(i64) + Send + Sync),
+    cancel: &CancellationToken,
 ) -> Result<Pass> {
-    let ids = on_db(db, move |db| {
-        db.read(|c| queue::next_due(c, STAGE_SPAM, now, PASS_LIMIT))
-    })
-    .await?;
+    let ids = on_db(db, move |db| db.read(|c| next_ready(c, now))).await?;
     let full = ids.len() == PASS_LIMIT as usize;
     let mut key = None;
     let mut moved = 0;
     let mut progressed = false;
     for id in ids {
+        // A shutdown is taken between mails, never between a move and its record.
+        if cancel.is_cancelled() {
+            return Ok(Pass { moved, more: false });
+        }
         // A panic or error in one mail costs that mail an attempt, not the pass.
-        let r = AssertUnwindSafe(handle(db, secrets, actions, id, now, &mut key))
+        let r = AssertUnwindSafe(handle(db, secrets, actions, id, &mut key, cancel))
             .catch_unwind()
             .await;
         match r {
@@ -388,10 +417,7 @@ async fn pass(
             }
             Ok(Err(Fault::Pass(e))) => return Err(e),
             Ok(Err(Fault::Mail)) | Err(_) => {
-                let _ = write(db, move |c| {
-                    queue::fail(c, OBJECT, id, STAGE_SPAM, CHECK_FAILED, now)
-                })
-                .await;
+                let _ = write(db, move |c| fail(c, id, CHECK_FAILED)).await;
             }
         }
         progressed = true;
@@ -402,8 +428,10 @@ async fn pass(
     })
 }
 
-/// One pass over the due `spam` entries (at most [`PASS_LIMIT`], one mail at a time); returns
-/// the number of mails moved. `on_moved(account_id)` is called after each move.
+/// One pass over the `spam` entries due at `now` (at most [`PASS_LIMIT`], one mail at a time;
+/// entries waiting for their text are not counted); returns the number of mails moved.
+/// `on_moved(account_id)` is called after each move. What the pass writes (activity row, move
+/// record, retry time) carries the clock at the moment of the write.
 pub async fn run_once(
     db: &Db,
     secrets: &dyn SecretStore,
@@ -411,7 +439,10 @@ pub async fn run_once(
     now: i64,
     on_moved: &(dyn Fn(i64) + Send + Sync),
 ) -> Result<u32> {
-    Ok(pass(db, secrets, actions, now, on_moved).await?.moved)
+    let cancel = CancellationToken::new();
+    Ok(pass(db, secrets, actions, now, on_moved, &cancel)
+        .await?
+        .moved)
 }
 
 // ---------------------------------------------------------------- the worker
@@ -435,13 +466,15 @@ async fn run_loop(w: Worker, mut wake: watch::Receiver<u64>, cancel: Cancellatio
             &w.actions,
             unix_now(),
             w.on_moved.as_ref(),
+            &cancel,
         ))
         .catch_unwind();
-        let outcome = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return,
-            r = p => r,
-        };
+        // Not raced against `cancel`: the pass stops by itself at a safe point (between mails
+        // or while waiting for the model), so a move is never left without its record.
+        let outcome = p.await;
+        if cancel.is_cancelled() {
+            return;
+        }
         if matches!(outcome, Ok(Ok(Pass { more: true, .. }))) {
             continue;
         }
@@ -1140,5 +1173,170 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), svc.shutdown())
             .await
             .unwrap();
+    }
+
+    impl Fx {
+        /// The worker on the fixture's database and fake server; returns it, the wake sender
+        /// and the accounts `on_moved` was called with.
+        #[allow(clippy::type_complexity)]
+        fn worker(&self) -> (SpamFilter, watch::Sender<u64>, Arc<StdMutex<Vec<i64>>>) {
+            let (wake_tx, wake_rx) = watch::channel(0u64);
+            let actions = Arc::new(ActionService::new(
+                self.db.clone(),
+                self.secrets.clone(),
+                Arc::new(FakeImapConnector(self.imap.clone())),
+                Arc::new(FakeSmtp::default()),
+                Arc::new(|_| {}),
+            ));
+            let moved = Arc::new(StdMutex::new(Vec::new()));
+            let m = moved.clone();
+            let svc = SpamFilter::start(
+                self.db.clone(),
+                self.secrets.clone(),
+                actions,
+                wake_rx,
+                Arc::new(move |a| m.lock().unwrap().push(a)),
+            );
+            (svc, wake_tx, moved)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_shutdown_during_the_move_still_records_it() {
+        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        // The server takes a while to move: the shutdown arrives in the middle of it.
+        f.imap.lock().unwrap().delay = Some(Duration::from_millis(500));
+        let (svc, _wake, moved) = f.worker();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !f.calls().iter().any(|c| c.starts_with("move ")) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the move started");
+        tokio::time::timeout(Duration::from_secs(10), svc.shutdown())
+            .await
+            .expect("shutdown returns");
+        assert_eq!(f.calls().len(), 1);
+        assert_eq!(f.activity().len(), 1, "the move has its activity row");
+        assert_eq!(f.count("SELECT COUNT(*) FROM spam_moves"), 1);
+        assert_eq!(f.entry(id), None);
+        assert_eq!(*moved.lock().unwrap(), vec![f.acc]);
+    }
+
+    #[tokio::test]
+    async fn a_shutdown_while_the_model_thinks_ends_at_once_and_costs_no_attempt() {
+        let mock = Mock::start(Reply::Never).await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        let (svc, _wake, _) = f.worker();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while mock.connections() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the model was asked");
+        tokio::time::timeout(Duration::from_secs(5), svc.shutdown())
+            .await
+            .expect("shutdown returns");
+        assert_eq!(f.entry(id), Some(0));
+        assert!(f.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_record_does_not_repeat_the_move() {
+        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.db.write(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER fail_spam_moves BEFORE INSERT ON spam_moves
+                 BEGIN SELECT RAISE(ABORT, 'forced failure'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(f.run().await, 1);
+        assert_eq!(f.run().await, 0);
+        assert_eq!(f.calls().len(), 1);
+        assert_eq!(f.entry(id), None);
+        // The whole record is one transaction: no half of it stays.
+        assert!(f.activity().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_mail_without_a_sender_taken_back_teaches_nothing() {
+        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let f = fx(&mock.base_url);
+        let no_sender = |id: i64| {
+            f.db.write(|c| {
+                c.execute(
+                    "UPDATE messages SET from_addr = NULL, from_name = NULL WHERE id = ?1",
+                    [id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        let first = f.mail("<1@x>", "x@y.z", "x", Some("x"));
+        no_sender(first);
+        f.imap.lock().unwrap().moves.push_back(Ok(Some((7, 55))));
+        let now = unix_now();
+        assert_eq!(f.run_at(now).await, 1);
+        f.actions.undo(f.activity()[0].0, now).await.unwrap();
+        assert_eq!(f.count("SELECT COUNT(*) FROM spam_known_senders"), 0);
+        // The next mail without a sender is judged again.
+        let second = f.mail("<2@x>", "x@y.z", "y", Some("y"));
+        no_sender(second);
+        assert_eq!(f.run().await, 1);
+        assert_eq!(mock.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn waiting_entries_do_not_use_up_the_pass() {
+        let mock = Mock::start(Reply::chat("HAM\nok")).await;
+        let f = fx(&mock.base_url);
+        let older = f.mail("<old@x>", "a@b.com", "x", Some("x"));
+        let mut waiting = Vec::new();
+        for i in 0..PASS_LIMIT + 5 {
+            let id = f.mail(&format!("<{i}@x>"), &format!("s{i}@b.com"), "x", None);
+            f.db.write(|c| queue::enqueue(c, "message", id, STAGE_TEXT))
+                .unwrap();
+            waiting.push(id);
+        }
+        f.run().await;
+        assert_eq!(mock.requests().len(), 1);
+        assert_eq!(f.entry(older), None);
+        assert!(waiting.iter().all(|id| f.entry(*id) == Some(0)));
+    }
+
+    #[tokio::test]
+    async fn writes_carry_the_time_they_happen() {
+        // The pass started long ago (`now` = 1): rows and backoffs use the clock at the write.
+        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let f = fx(&mock.base_url);
+        let before = unix_now();
+        let moved = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        assert_eq!(f.run_at(1).await, 1);
+        assert_eq!(f.entry(moved), None);
+        let ts = f.count("SELECT ts FROM activity_log WHERE tool = 'spam_filter'");
+        assert!(ts >= before, "{ts}");
+        assert!(f.count("SELECT ts FROM spam_moves") >= before);
+
+        let refused = f.mail("<2@x>", "c@d.com", "y", Some("y"));
+        f.imap
+            .lock()
+            .unwrap()
+            .moves
+            .push_back(Err(ActionError::Connection("reset".into())));
+        assert_eq!(f.run_at(1).await, 0);
+        assert_eq!(f.entry(refused), Some(1));
+        let next = f.count(&format!(
+            "SELECT next_attempt_at FROM index_queue WHERE object_id = {refused} AND stage = 'spam'"
+        ));
+        assert!(next >= before + 60, "{next}");
     }
 }
