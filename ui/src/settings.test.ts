@@ -751,6 +751,26 @@ test('folders: detected folder or hint per role; the account folders to choose f
   expect(text).toContain('Erkannt: INBOX.Sent');
 });
 
+test('folders: the spam folder is a fifth role; a junk folder is offered only there', async () => {
+  const { root } = await open(base({
+    folder_roles: [
+      ...base().folder_roles,
+      { role: 'junk', folder_id: 16, folder_path: 'INBOX.Spam', source: 'server' },
+    ],
+    folders: [...base().folders, { id: 16, path: 'INBOX.Spam', role: 'junk' }],
+  }));
+  const junk = byLabel<HTMLSelectElement>(root, 'Spam');
+  expect(options(junk).map((o) => o[1])).toContain('INBOX.Spam');
+  expect(options(junk).map((o) => o[1])).not.toContain('Trash');
+  expect(options(byLabel<HTMLSelectElement>(root, 'Archiv')).map((o) => o[1])).not.toContain('INBOX.Spam');
+  expect(options(byLabel<HTMLSelectElement>(root, 'Papierkorb')).map((o) => o[1])).not.toContain('INBOX.Spam');
+  expect(root.querySelector('.folder-roles')!.textContent).toContain('Erkannt: INBOX.Spam');
+  vi.mocked(api.setFolderRole).mockResolvedValue(base());
+  pick(junk, '16');
+  await settle();
+  expect(api.setFolderRole).toHaveBeenCalledWith(7, 'junk', 16);
+});
+
 test('folders: a choice saves at once; Automatisch erkennen clears it', async () => {
   const { root } = await open();
   vi.mocked(api.setFolderRole).mockResolvedValue(withRole('trash', 11, 'INBOX.Archives', 'override'));

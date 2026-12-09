@@ -139,9 +139,9 @@ export interface AccountSettings {
   smtp: SmtpSettings | null;
   signatures: Signature[];
   allowed_recipients: AllowedRecipient[];
-  /** Trash, archive, drafts and sent, in that order. */
+  /** Trash, archive, drafts, sent and junk, in that order. */
   folder_roles: FolderRoleSetting[];
-  /** Folders that can be chosen for a role (no INBOX, no junk); a trash folder only as trash. */
+  /** Folders that can be chosen for a role (no INBOX); a trash folder only as trash, a junk folder only as junk. */
   folders: FolderChoice[];
   /** The user's additional instructions for agents on this account. */
   instructions: string | null;
@@ -159,7 +159,7 @@ export interface InstructionsSettings {
 }
 
 export type FolderRole = 'inbox' | 'sent' | 'drafts' | 'trash' | 'junk' | 'archive';
-export type ChoosableRole = 'trash' | 'archive' | 'drafts' | 'sent';
+export type ChoosableRole = 'trash' | 'archive' | 'drafts' | 'sent' | 'junk';
 
 /** Mirrors `FolderRoleSetting`; `source` says where the folder comes from. */
 export interface FolderRoleSetting {
@@ -344,6 +344,27 @@ export interface LlmSettings {
   no_thinking: boolean;
 }
 
+/** Mirrors `SpamSettings` (src-tauri/src/commands_spam.rs): the spam filter of one account. */
+export interface SpamSettings {
+  enabled: boolean;
+  /** An endpoint and a model are set: the filter can be switched on. */
+  endpoint_set: boolean;
+  /** The endpoint is on a private host: mail content stays local. */
+  endpoint_private: boolean;
+  /** Path of the junk folder; `null`: there is none and the filter moves nothing. */
+  junk_folder: string | null;
+  /** The junk folder is the inbox itself (a wrong choice): the filter moves nothing. */
+  junk_is_inbox: boolean;
+  /** The global sound switch. */
+  sound: boolean;
+}
+
+/** Mirrors `SpamCount`: mails the filter moved for one account today and that were not taken back. */
+export interface SpamCount {
+  account_id: number;
+  moved: number;
+}
+
 // Tauri 2 camelCases the top-level command arguments (account_id -> accountId); the fields
 // inside the `input` struct keep their serde names.
 export const api = {
@@ -457,6 +478,13 @@ export const api = {
   listLlmModels: () => invoke<string[]>('list_llm_models'),
   /** Answers with the message for the result of the test request. */
   testLlmEndpoint: () => invoke<UiMessage>('test_llm_endpoint'),
+  getSpamSettings: (accountId: number) => invoke<SpamSettings>('get_spam_settings', { accountId }),
+  /** Refused with `spam_no_endpoint` when switching on without an endpoint and a model. */
+  setSpamFilter: (accountId: number, on: boolean) => invoke<SpamSettings>('set_spam_filter', { accountId, on }),
+  /** The sound switch applies to all accounts. */
+  setSpamSound: (on: boolean) => invoke<void>('set_spam_sound', { on }),
+  /** One entry for every account with the filter on (also with 0), none for the others; `since` is unix seconds. */
+  getSpamToday: (since: number) => invoke<SpamCount[]>('get_spam_today', { since }),
   onStatus: (cb: (s: AccountStatus[]) => void): Promise<() => void> =>
     listen<AccountStatus[]>('status-changed', (e) => cb(e.payload)),
   onIndex: (cb: (o: IndexOverview) => void): Promise<() => void> =>
@@ -466,6 +494,9 @@ export const api = {
   onUpdateAvailable: (cb: (status: UpdateStatus) => void): Promise<() => void> =>
     listen<UpdateStatus>('update-available', (e) => cb(e.payload)),
   onActivity: (cb: () => void): Promise<() => void> => listen('activity-changed', () => cb()),
+  /** The spam filter moved a mail; the payload is the bare account id. */
+  onSpamMoved: (cb: (accountId: number) => void): Promise<() => void> =>
+    listen<number>('spam-moved', (e) => cb(e.payload)),
 };
 
 /** A translatable message from the backend; `params` is omitted when empty. */

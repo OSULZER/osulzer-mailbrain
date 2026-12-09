@@ -7,6 +7,7 @@ import { createLanguageSettings } from './settings/language';
 import { createLlmSettings } from './settings/llm';
 import { createStartupSettings } from './settings/startup';
 import { createUpdateSettings } from './settings/updates';
+import { mountSpamSettings } from './settings/account-spam';
 import { mountStyleSettings } from './settings/style';
 import {
   accountPageId, createAccountSwitcher, createSettingsMenu, currentAccount, parseAccountPage, type SettingsPageId,
@@ -81,6 +82,11 @@ export function mountSettings(
     if (accounts) apply(accounts);
   }
 
+  /** The accounts the language model page asks about the spam filter: the listed ones, else a fresh list. */
+  async function llmAccountIds(): Promise<number[]> {
+    return (accounts ?? await api.getStatus()).map((a) => a.account_id);
+  }
+
   /** The root of an app-wide page, created on first use. */
   function appPage(id: AppPageId): HTMLElement {
     let page = appPages.get(id);
@@ -90,7 +96,7 @@ export function mountSettings(
         : id === 'updates' ? createUpdateSettings()
         : id === 'attachments' ? createAttachmentSettings()
         : id === 'instructions' ? createInstructionsSettings()
-        : createLlmSettings();
+        : createLlmSettings(llmAccountIds);
       appPages.set(id, page);
     }
     return page.root;
@@ -128,12 +134,12 @@ export function mountSettings(
       const host = el('div', 'settings');
       content.append(title, host);
       const acc = { id: account.account_id, address: account.address };
-      shown = {
-        key: selectedPage,
-        dispose: target.page.id === 'style'
-          ? mountStyleSettings(host, acc, () => select('llm'))
-          : mountAccountSettings(host, acc, target.page.sections),
-      };
+      const dispose = target.page.id === 'style'
+        ? mountStyleSettings(host, acc, () => select('llm'))
+        : target.page.id === 'spam'
+          ? mountSpamSettings(host, acc, () => select('llm'), () => select(accountPageId(acc.id, 'folders')))
+          : mountAccountSettings(host, acc, target.page.sections);
+      shown = { key: selectedPage, dispose };
       return;
     }
     if (shown?.key === selectedPage) return;

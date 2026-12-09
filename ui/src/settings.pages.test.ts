@@ -75,5 +75,5 @@ test('ACCOUNT_PAGES covers every section once', () => {
     ['agent_keyword', 'folders', 'instructions', 'keyword', 'level', 'recipients', 'sender', 'signatures', 'smtp'],
   );
   expect(new Set(all).size).toBe(all.length);
-  expect(ACCOUNT_PAGES.map((p) => p.id)).toEqual(['connection', 'rights', 'signatures', 'folders', 'instructions', 'style', 'keyword']);
+  expect(ACCOUNT_PAGES.map((p) => p.id)).toEqual(['connection', 'rights', 'signatures', 'folders', 'instructions', 'style', 'keyword', 'spam']);
 });

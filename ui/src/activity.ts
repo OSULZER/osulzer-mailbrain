@@ -34,8 +34,36 @@ export function isUndoable(e: ActivityEntry): boolean {
   return e.kind === 'write' && !e.undone && e.undo_available;
 }
 
+/** The tool name of the app's own spam filter rows. */
+const SPAM_FILTER_TOOL = 'spam_filter';
+
+/** A move of the spam filter. */
+function isSpamFilter(e: ActivityEntry): boolean {
+  return e.tool === SPAM_FILTER_TOOL;
+}
+
+/** What a spam filter row stores about the mail, which is no longer in the local store. */
+interface SpamParams {
+  from: string | null;
+  subject: string | null;
+  reason: string | null;
+}
+
+function spamParams(e: ActivityEntry): SpamParams {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(e.params_json);
+  } catch {
+    raw = null;
+  }
+  const obj = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {};
+  const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+  return { from: text(obj.from), subject: text(obj.subject), reason: text(obj.reason) };
+}
+
 function senderAndSubject(e: ActivityEntry): string | null {
-  const parts = [e.message_from, e.message_subject].filter((p): p is string => !!p);
+  const p = isSpamFilter(e) ? spamParams(e) : null;
+  const parts = [p?.from ?? e.message_from, p?.subject ?? e.message_subject].filter((s): s is string => !!s);
   return parts.length > 0 ? parts.join(' – ') : null;
 }
 
@@ -90,7 +118,10 @@ export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => voi
 
   function renderEntry(e: ActivityEntry): HTMLElement {
     const li = el('li', `entry ${e.kind}${e.ok ? '' : ' failed'}`);
-    const body = e.message_id !== null ? button('', 'entry-open') : el('div', 'entry-body');
+    const spam = isSpamFilter(e);
+    // A mail the spam filter moved is gone locally: its row opens nothing.
+    const opens = e.message_id !== null && !spam;
+    const body = opens ? button('', 'entry-open') : el('div', 'entry-body');
 
     const head = el('span', 'entry-head');
     head.append(
@@ -102,10 +133,12 @@ export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => voi
     body.append(head);
     const mail = senderAndSubject(e);
     if (mail) body.append(el('span', 'entry-mail', mail));
+    const reason = spam ? spamParams(e).reason : null;
+    if (reason) body.append(el('span', 'entry-reason', t('activity.spam_reason', { reason })));
     body.append(el('span', 'entry-result', messageText(e.result)));
     li.append(body);
 
-    if (e.message_id !== null) {
+    if (opens && e.message_id !== null) {
       const messageId = e.message_id;
       body.addEventListener('click', () => void openMail(messageId));
     }
@@ -114,14 +147,18 @@ export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => voi
       li.append(el('p', 'entry-undone muted', t('activity.undone')));
     } else if (isUndoable(e)) {
       li.append(undoControls(e));
+    } else if (spam && e.ok) {
+      // Past the undo window the mail stays where the filter put it.
+      li.append(el('p', 'entry-undone muted', t('activity.in_spam_folder')));
     }
     return li;
   }
 
   function undoControls(e: ActivityEntry): HTMLElement {
     const box = el('div', 'entry-undo');
+    const spam = isSpamFilter(e);
     if (confirmUndo !== e.id) {
-      const b = button(t('activity.undo'));
+      const b = button(spam ? t('activity.not_spam') : t('activity.undo'));
       b.addEventListener('click', () => {
         confirmUndo = e.id;
         setError(listError, null);
@@ -130,7 +167,7 @@ export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => voi
       box.append(b);
       return box;
     }
-    const yes = button(t('activity.undo_yes'), 'primary');
+    const yes = button(spam ? t('activity.not_spam_yes') : t('activity.undo_yes'), 'primary');
     const no = button(t('common.cancel'));
     no.addEventListener('click', () => {
       confirmUndo = null;
@@ -142,7 +179,7 @@ export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => voi
     actions.append(yes, no);
     box.setAttribute('role', 'group');
     box.setAttribute('aria-label', t('activity.undo_confirm_label'));
-    box.append(el('p', undefined, t('activity.undo_ask')), actions);
+    box.append(el('p', undefined, spam ? t('activity.not_spam_ask') : t('activity.undo_ask')), actions);
     return box;
   }
 

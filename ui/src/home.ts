@@ -37,7 +37,18 @@ export function accountBadge(s: AccountStatus): { text: string; tone: Tone } {
   return { text: stateLabel(s), tone: 'success' };
 }
 
-function accountCard(s: AccountStatus): HTMLElement {
+/** Unix seconds of the local midnight that starts the day of `now`. */
+export function localMidnight(now: Date = new Date()): number {
+  return Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
+}
+
+/** Milliseconds from `now` to the next local midnight. */
+function msToNextMidnight(now: Date = new Date()): number {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
+}
+
+/** `spamMoved`: today's spam filter moves; `undefined` when the filter is off for the account. */
+function accountCard(s: AccountStatus, spamMoved: number | undefined): HTMLElement {
   const card = el('article', 'card overview-account');
   const head = el('div', 'card-header');
   const title = el('h2', undefined, s.address);
@@ -59,7 +70,9 @@ function accountCard(s: AccountStatus): HTMLElement {
   // Indeterminate while the mailbox is not counted yet.
   if (isIndeterminate(s)) bar.setAttribute('indeterminate', '');
   else bar.setAttribute('value', String(progressPercent(s)));
-  card.append(head, meta, bar);
+  card.append(head, meta);
+  if (spamMoved !== undefined) card.append(el('p', 'muted home-spam', t('home.spam_today', { n: spamMoved })));
+  card.append(bar);
   if (s.last_error && badge.tone === 'danger') {
     const err = el('p', 'error', messageText(s.last_error));
     err.setAttribute('role', 'alert');
@@ -115,8 +128,40 @@ export function mountHome(root: HTMLElement, accounts: AccountStatus[], actions:
   root.append(home);
 
   const statusPanel = mountStatus(status, accounts, actions.onChanged);
-  const drawAccounts = (list: AccountStatus[]): void => accountsRoot.replaceChildren(...list.map(accountCard));
+  let shownAccounts = accounts;
+  /** Today's spam filter moves per account with the filter on. */
+  let spamToday = new Map<number, number>();
+  const drawAccounts = (list: AccountStatus[]): void => {
+    shownAccounts = list;
+    accountsRoot.replaceChildren(...list.map((s) => accountCard(s, spamToday.get(s.account_id))));
+  };
   drawAccounts(accounts);
+
+  // --- spam filter counter ---
+  let spamSeq = 0;
+  let midnightTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Loads today's counts; a failed load keeps what the cards show. */
+  async function loadSpamToday(): Promise<void> {
+    const mine = ++spamSeq;
+    try {
+      const counts = await api.getSpamToday(localMidnight());
+      if (disposed || mine !== spamSeq) return;
+      spamToday = new Map(counts.map((c) => [c.account_id, c.moved]));
+      drawAccounts(shownAccounts);
+    } catch {
+      // The counter is a convenience; the next event or the next day tries again.
+    }
+  }
+
+  /** A new day starts the count again. */
+  function scheduleMidnight(): void {
+    midnightTimer = setTimeout(() => {
+      if (disposed) return;
+      void loadSpamToday();
+      scheduleMidnight();
+    }, msToNextMidnight() + 1000);
+  }
 
   // --- latest actions ---
   let entries: ActivityEntry[] = [];
@@ -206,9 +251,16 @@ export function mountHome(root: HTMLElement, accounts: AccountStatus[], actions:
     },
   );
 
-  const offActivity = subscribe(api.onActivity(() => void loadLatest()));
+  const offActivity = subscribe(api.onActivity(() => {
+    void loadLatest();
+    // "Not spam" takes a move back.
+    void loadSpamToday();
+  }));
   const offIndex = subscribe(api.onIndex((o) => bridge.set(o)));
+  const offSpam = subscribe(api.onSpamMoved(() => void loadSpamToday()));
   void loadLatest();
+  void loadSpamToday();
+  scheduleMidnight();
 
   return {
     update(list) {
@@ -221,6 +273,8 @@ export function mountHome(root: HTMLElement, accounts: AccountStatus[], actions:
       disposed = true;
       offActivity();
       offIndex();
+      offSpam();
+      clearTimeout(midnightTimer);
       statusPanel.dispose();
       home.remove();
     },

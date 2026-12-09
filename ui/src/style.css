@@ -262,7 +262,7 @@ p { margin: 0; }
 .entry-head { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 0.85rem; color: var(--muted); }
 .entry-client { font-weight: 600; color: var(--text); }
 .entry-mail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.entry-result { font-size: 0.9rem; overflow-wrap: anywhere; }
+.entry-result, .entry-reason { font-size: 0.9rem; overflow-wrap: anywhere; }
 
 .mail-panel {
   background: var(--surface);

@@ -9,11 +9,17 @@ const BUDGET_MAX = 200000;
 /** The list entry that switches back to the text field. */
 const OTHER_MODEL = '__other__';
 
+/** The ids of all accounts, from a fresh status list. */
+async function allAccountIds(): Promise<number[]> {
+  return (await api.getStatus()).map((a) => a.account_id);
+}
+
 /**
- * The app-wide „Sprachmodell“ page: the OpenAI-compatible endpoint used to write style guides.
- * One persistent element, so typed values survive a switch of the settings page.
+ * The app-wide „Sprachmodell“ page: the OpenAI-compatible endpoint used to write style guides
+ * and to check mail for spam. One persistent element, so typed values survive a switch of the
+ * settings page. `accountIds` names the accounts whose spam filter decides about the notice.
  */
-export function createLlmSettings(): SettingsPage {
+export function createLlmSettings(accountIds: () => Promise<number[]> = allAccountIds): SettingsPage {
   let disposed = false;
   // The sending buttons wait for the first load and run one at a time, so answers arrive in order.
   let busy = false;
@@ -29,6 +35,10 @@ export function createLlmSettings(): SettingsPage {
   url.placeholder = 'http://192.168.0.10:1234';
   const warning = el('p', 'warning', t('llm.warning'));
   warning.hidden = true;
+  // The saved endpoint is not private and the spam filter is on for a mailbox: mail content goes there.
+  const spamNotice = el('p', 'warning spam-notice', t('llm.spam_notice'));
+  spamNotice.hidden = true;
+  let spamCheck = 0;
   // The model is typed, or picked from the list „Modelle laden“ brings; the text field stays
   // the value that is saved.
   const model = textInput();
@@ -61,7 +71,7 @@ export function createLlmSettings(): SettingsPage {
   const actions = el('div', 'actions');
   actions.append(save, test);
   form.append(
-    field(t('llm.base_url'), url, 'set-llm-url'), warning,
+    field(t('llm.base_url'), url, 'set-llm-url'), warning, spamNotice,
     modelField, modelRow,
     field(t('llm.api_key'), key, 'set-llm-key'), keyRow,
     field(t('llm.budget'), budget, 'set-llm-budget'),
@@ -116,6 +126,28 @@ export function createLlmSettings(): SettingsPage {
       if (!touched.has(noThinking)) noThinking.checked = s.no_thinking;
     }
     warning.hidden = s.is_private || !s.base_url;
+    void checkSpamNotice(!s.is_private && !!s.base_url);
+  }
+
+  /**
+   * Shows the spam notice for a saved endpoint that is not private when the filter is on for any
+   * account. Only then are the accounts asked; a failed question leaves the notice hidden.
+   */
+  async function checkSpamNotice(isPublic: boolean): Promise<void> {
+    const mine = ++spamCheck;
+    if (!isPublic) {
+      spamNotice.hidden = true;
+      return;
+    }
+    let on = false;
+    try {
+      const ids = await accountIds();
+      const all = await Promise.all(ids.map((id) => api.getSpamSettings(id)));
+      on = all.some((s) => s.enabled);
+    } catch {
+      // Without an answer nothing is claimed.
+    }
+    if (!disposed && mine === spamCheck) spamNotice.hidden = !on;
   }
 
   /** Switches the model field to the list; a saved model the server does not list stays in it. */

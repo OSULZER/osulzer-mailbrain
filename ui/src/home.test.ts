@@ -19,7 +19,10 @@ vi.mock('./api', async (importOriginal) => {
   const real = await importOriginal<typeof import('./api')>();
   return {
     ...real,
-    api: { ...real.api, getIndexStatus: vi.fn(), listActivity: vi.fn(), undoAction: vi.fn(), onActivity: vi.fn(), onIndex: vi.fn() },
+    api: {
+      ...real.api, getIndexStatus: vi.fn(), listActivity: vi.fn(), undoAction: vi.fn(), onActivity: vi.fn(), onIndex: vi.fn(),
+      getSpamToday: vi.fn(), onSpamMoved: vi.fn(),
+    },
   };
 });
 
@@ -70,6 +73,8 @@ beforeEach(() => {
   vi.mocked(api.listActivity).mockResolvedValue([]);
   vi.mocked(api.onActivity).mockResolvedValue(() => {});
   vi.mocked(api.onIndex).mockResolvedValue(() => {});
+  vi.mocked(api.getSpamToday).mockResolvedValue([]);
+  vi.mocked(api.onSpamMoved).mockResolvedValue(() => {});
 });
 
 test('one card per account with its badge: up to date, indexing NN %, error', async () => {
@@ -212,11 +217,104 @@ test('dispose stops the status panel and the listeners once', async () => {
   const off = vi.fn();
   vi.mocked(api.onActivity).mockResolvedValue(off);
   vi.mocked(api.onIndex).mockResolvedValue(off);
+  vi.mocked(api.onSpamMoved).mockResolvedValue(off);
   const { root, home } = await open([account()]);
   home.dispose();
   home.dispose();
   await settle();
   expect(statusDispose).toHaveBeenCalledTimes(1);
-  expect(off).toHaveBeenCalledTimes(2);
+  expect(off).toHaveBeenCalledTimes(3);
   expect(root.children.length).toBe(0);
+});
+
+const spamLine = (card: Element) => card.querySelector('.home-spam')?.textContent ?? null;
+const cards = (root: HTMLElement) => [...root.querySelectorAll('.home-accounts > article')];
+
+/** Unix seconds of the local midnight that starts the day of `d`. */
+const midnight = (d: Date) => Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000);
+
+test('the spam counter shows only on cards of accounts with the filter on, also for 0', async () => {
+  vi.mocked(api.getSpamToday).mockResolvedValue([{ account_id: 1, moved: 3 }, { account_id: 3, moved: 0 }]);
+  const { root } = await open([account(), account({ account_id: 2 }), account({ account_id: 3 })]);
+  expect(api.getSpamToday).toHaveBeenCalledWith(midnight(new Date()));
+  expect(cards(root).map(spamLine)).toEqual(['Moved to spam today: 3', null, 'Moved to spam today: 0']);
+});
+
+test('the spam counter is German', async () => {
+  setLanguage('de');
+  vi.mocked(api.getSpamToday).mockResolvedValue([{ account_id: 1, moved: 1250 }]);
+  const { root } = await open([account()]);
+  expect(spamLine(cards(root)[0]!)).toBe('Heute in Spam: 1.250');
+});
+
+test('the spam counter stays on the cards when a status snapshot redraws them', async () => {
+  vi.mocked(api.getSpamToday).mockResolvedValue([{ account_id: 1, moved: 2 }]);
+  const { root, home } = await open([account()]);
+  home.update([account({ total_messages: 101 })]);
+  expect(spamLine(cards(root)[0]!)).toBe('Moved to spam today: 2');
+});
+
+test('spam-moved and the activity event reload the spam counter', async () => {
+  let moved: (accountId: number) => void = () => {};
+  let activity: () => void = () => {};
+  vi.mocked(api.onSpamMoved).mockImplementation(async (cb) => {
+    moved = cb;
+    return () => {};
+  });
+  vi.mocked(api.onActivity).mockImplementation(async (cb) => {
+    activity = cb;
+    return () => {};
+  });
+  vi.mocked(api.getSpamToday).mockResolvedValue([{ account_id: 1, moved: 0 }]);
+  const { root } = await open([account()]);
+  expect(spamLine(cards(root)[0]!)).toBe('Moved to spam today: 0');
+  vi.mocked(api.getSpamToday).mockResolvedValue([{ account_id: 1, moved: 1 }]);
+  moved(1);
+  await settle();
+  expect(spamLine(cards(root)[0]!)).toBe('Moved to spam today: 1');
+  // "Not spam" in the activity log takes one back.
+  vi.mocked(api.getSpamToday).mockResolvedValue([{ account_id: 1, moved: 0 }]);
+  activity();
+  await settle();
+  expect(spamLine(cards(root)[0]!)).toBe('Moved to spam today: 0');
+});
+
+test('a late spam count answer does not replace a newer one', async () => {
+  let moved: (accountId: number) => void = () => {};
+  vi.mocked(api.onSpamMoved).mockImplementation(async (cb) => {
+    moved = cb;
+    return () => {};
+  });
+  const answers: ((v: { account_id: number; moved: number }[]) => void)[] = [];
+  vi.mocked(api.getSpamToday).mockImplementation(() => new Promise((r) => { answers.push(r); }));
+  const { root } = await open([account()]);
+  moved(1);
+  answers[1]!([{ account_id: 1, moved: 5 }]);
+  await settle();
+  answers[0]!([{ account_id: 1, moved: 4 }]);
+  await settle();
+  expect(spamLine(cards(root)[0]!)).toBe('Moved to spam today: 5');
+});
+
+test('the spam counter starts again at the next local midnight', async () => {
+  vi.useFakeTimers();
+  try {
+    const evening = new Date(2026, 11, 10, 23, 59, 0);
+    vi.setSystemTime(evening);
+    vi.mocked(api.getSpamToday).mockResolvedValue([{ account_id: 1, moved: 7 }]);
+    const root = document.createElement('div');
+    const home = mountHome(root, [account()], actions());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.getSpamToday).toHaveBeenLastCalledWith(midnight(evening));
+    vi.mocked(api.getSpamToday).mockResolvedValue([{ account_id: 1, moved: 0 }]);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(api.getSpamToday).toHaveBeenLastCalledWith(midnight(new Date(2026, 11, 11)));
+    expect(spamLine(cards(root)[0]!)).toBe('Moved to spam today: 0');
+    home.dispose();
+    vi.mocked(api.getSpamToday).mockClear();
+    await vi.advanceTimersByTimeAsync(2 * 86_400_000);
+    expect(api.getSpamToday).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
