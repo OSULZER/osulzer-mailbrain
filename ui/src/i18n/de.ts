@@ -132,6 +132,7 @@ export const de = {
   'msg.llm_too_large': 'Die Antwort des Dienstes war zu groß (mehr als {mb} MB).',
   'msg.llm_key_needs_https': 'Der API-Schlüssel wird nur über https:// gesendet.',
   'msg.style_no_endpoint': 'Bitte zuerst unter „Sprachmodell“ einen Endpunkt einrichten.',
+  'msg.spam_no_endpoint': 'Der Spamfilter braucht einen Endpunkt und ein Modell: bitte zuerst unter „Sprachmodell“ einrichten.',
   'msg.style_running': 'Diese Anleitung wird gerade erstellt.',
   'msg.style_guide_long': 'Die Anleitung darf höchstens {max:n} Zeichen lang sein.',
   'msg.llm_url_example': 'Bitte eine Adresse wie http://192.168.1.10:1234/v1 eingeben.',

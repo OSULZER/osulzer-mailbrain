@@ -42,10 +42,9 @@ pub struct AccountSettings {
     pub smtp: Option<SmtpSettings>,
     pub signatures: Vec<SignatureSetting>,
     pub allowed_recipients: Vec<AllowedRecipient>,
-    /// Trash, archive, drafts and sent, in that order: the folder used and why.
+    /// Trash, archive, drafts, sent and junk, in that order: the folder used and why.
     pub folder_roles: Vec<FolderRoleSetting>,
-    /// The folders that can be chosen for a role (no INBOX, no junk, no skipped Gmail view), by
-    /// path.
+    /// The folders that can be chosen for a role (no INBOX, no skipped Gmail view), by path.
     pub folders: Vec<FolderChoice>,
     /// The user's additional instructions for agents on this account.
     pub instructions: Option<String>,
@@ -92,7 +91,8 @@ pub struct FolderRoleSetting {
     pub source: FolderRoleSource,
 }
 
-/// A folder the user can choose; a trash folder only for the trash role.
+/// A folder the user can choose; a trash folder only for the trash role, a junk folder only for
+/// the junk role.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct FolderChoice {
     pub id: i64,
@@ -141,7 +141,7 @@ pub(super) fn account_settings(db: &Db, account_id: i64) -> Result<AccountSettin
             folders: folders::list(c, account_id)?
                 .into_iter()
                 .filter(|f| !f.skip_sync)
-                .filter(|f| !matches!(f.role, Some(FolderRole::Inbox | FolderRole::Junk)))
+                .filter(|f| f.role != Some(FolderRole::Inbox))
                 .map(|f| FolderChoice {
                     id: f.id,
                     path: f.path,

@@ -4,6 +4,7 @@ mod bridge;
 mod build_info;
 mod commands;
 mod events;
+mod sound;
 mod startup;
 mod tray;
 mod updates;
@@ -25,6 +26,7 @@ use mailbrain_core::index::embed::SharedEmbedder;
 use mailbrain_core::index::service::IndexService;
 use mailbrain_core::index::vectors::{VectorError, VectorFilter, VectorRow, VectorStore};
 use mailbrain_core::secrets::{KeyringStore, SecretStore};
+use mailbrain_core::spam::service::SpamFilter;
 use mailbrain_core::sync::supervisor::{ImapFactory, Supervisor};
 use mailbrain_core::Db;
 use mailbrain_mcp::McpDeps;
@@ -166,39 +168,48 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Everything below spawns tasks, so it needs the runtime context of Tauri's runtime
     // (multi-threaded, as LanceDB requires).
     let existing = db.read(accounts::list)?;
-    let (index, mcp, vectors_error, actions, attachments) = tauri::async_runtime::block_on(async {
-        for a in &existing {
-            supervisor.start_account(a.id).await;
-        }
-        let (store, vectors_error): (Arc<dyn VectorStore>, Option<UiMessage>) =
-            match LanceStore::open(&paths.vectors, embedder.dim()).await {
-                Ok(store) => (Arc::new(store), None),
-                Err(_) => (Arc::new(NullStore), Some(UiMessage::new(Code::Vectors))),
-            };
-        let index = IndexService::start(
-            db.clone(),
-            embedder.clone(),
-            store.clone(),
-            supervisor.subscribe(),
-        );
-        let (actions, deps) = wire_actions(
-            db.clone(),
-            secrets.clone(),
-            embedder.clone(),
-            store,
-            events::change_hook(change_tx),
-            paths.attachment_cache.clone(),
-            default_save_dir.clone(),
-        );
-        let attachments = deps.attachments.clone();
-        clear_cache_after_upgrade(&db, attachments.cache());
-        // Files of attachments that no longer exist (left by a removal that failed to sweep).
-        if let Ok(live) = db.read(mailbrain_core::db::attachments::all_ids) {
-            let _ = attachments.cache().sweep(&live);
-        }
-        let mcp = commands::start_mcp(deps, build_info::mcp_port()).await;
-        (index, mcp, vectors_error, actions, attachments)
-    });
+    let spam_hook = events::spam_hook(app.handle().clone(), db.clone());
+    let (index, spam, mcp, vectors_error, actions, attachments) =
+        tauri::async_runtime::block_on(async {
+            for a in &existing {
+                supervisor.start_account(a.id).await;
+            }
+            let (store, vectors_error): (Arc<dyn VectorStore>, Option<UiMessage>) =
+                match LanceStore::open(&paths.vectors, embedder.dim()).await {
+                    Ok(store) => (Arc::new(store), None),
+                    Err(_) => (Arc::new(NullStore), Some(UiMessage::new(Code::Vectors))),
+                };
+            let index = IndexService::start(
+                db.clone(),
+                embedder.clone(),
+                store.clone(),
+                supervisor.subscribe(),
+            );
+            let (actions, deps) = wire_actions(
+                db.clone(),
+                secrets.clone(),
+                embedder.clone(),
+                store,
+                events::change_hook(change_tx),
+                paths.attachment_cache.clone(),
+                default_save_dir.clone(),
+            );
+            let attachments = deps.attachments.clone();
+            let spam = SpamFilter::start(
+                db.clone(),
+                secrets.clone(),
+                actions.clone(),
+                supervisor.subscribe(),
+                spam_hook,
+            );
+            clear_cache_after_upgrade(&db, attachments.cache());
+            // Files of attachments that no longer exist (left by a removal that failed to sweep).
+            if let Ok(live) = db.read(mailbrain_core::db::attachments::all_ids) {
+                let _ = attachments.cache().sweep(&live);
+            }
+            let mcp = commands::start_mcp(deps, build_info::mcp_port()).await;
+            (index, spam, mcp, vectors_error, actions, attachments)
+        });
 
     let overview = OverviewSource {
         db: db.clone(),
@@ -252,6 +263,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         secrets,
         actions,
         index,
+        spam,
         mcp: Mutex::new(mcp.server),
         overview,
         attachments,
@@ -472,6 +484,10 @@ pub fn run() {
             commands::settings_commands::account::set_processed_keyword,
             commands::settings_commands::account::set_agent_keyword,
             commands::settings_commands::account::mark_all_processed,
+            commands::spam_commands::get_spam_settings,
+            commands::spam_commands::set_spam_filter,
+            commands::spam_commands::set_spam_sound,
+            commands::spam_commands::get_spam_today,
             commands::style_commands::get_style_settings,
             commands::style_commands::set_style_generator,
             commands::style_commands::save_style_guide_text,
@@ -518,13 +534,22 @@ mod tests {
         let end = start + lib[start..].find(']').expect("end of handler list");
         let build = include_str!("../build.rs");
         let caps = include_str!("../capabilities/default.json");
-        let mut missing = Vec::new();
-        for path in lib[start..end]
+        let names: Vec<&str> = lib[start..end]
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            let name = path.rsplit("::").next().unwrap();
+            .map(|path| path.rsplit("::").next().unwrap())
+            .collect();
+        for spam in [
+            "get_spam_settings",
+            "set_spam_filter",
+            "set_spam_sound",
+            "get_spam_today",
+        ] {
+            assert!(names.contains(&spam), "{spam} is not registered");
+        }
+        let mut missing = Vec::new();
+        for name in names {
             if !build.contains(&format!("\"{name}\"")) {
                 missing.push(format!("{name}: build.rs"));
             }

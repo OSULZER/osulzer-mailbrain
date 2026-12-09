@@ -134,6 +134,7 @@ export const en: Record<Key, string> = {
   'msg.llm_too_large': "The service's answer was too large (more than {mb} MB).",
   'msg.llm_key_needs_https': 'The API key is only sent over https://.',
   'msg.style_no_endpoint': 'Please set up an endpoint under “Language model” first.',
+  'msg.spam_no_endpoint': 'The spam filter needs an endpoint and a model: please set them up under “Language model” first.',
   'msg.style_running': 'This guide is being created right now.',
   'msg.style_guide_long': 'The guide must not be longer than {max:n} characters.',
   'msg.llm_url_example': 'Please enter an address like http://192.168.1.10:1234/v1.',
