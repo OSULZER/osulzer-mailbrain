@@ -165,7 +165,7 @@ fn format_date(ts: i64, lang: Lang) -> Option<String> {
     })
 }
 
-fn escape_html(s: &str) -> String {
+pub(super) fn escape_html(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
