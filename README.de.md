@@ -20,7 +20,7 @@ Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, mac
   und zu lesen, Entwürfe und Antworten anzulegen, zu senden, mit Anhängen weiterzuleiten, zu
   verschieben, zu archivieren, in den Papierkorb zu legen, zu markieren und als bearbeitet zu vermerken
 - **Agent-Mails fallen im Mailprogramm auf:** Entwürfe von Agents liegen ungelesen im Entwurfsordner, und je Postfach kannst du ein Schlagwort festlegen, das Mailbrain an Agent-Entwürfe und an die Kopie gesendeter Agent-Mails in Gesendet setzt
-- **Einfache Formatierung in Agent-Mails:** Agents können fett (`**…**`), kursiv (`*…*`), unterstrichen (`<u>…</u>`) und Überschriften (`#`, `##`, `###`) setzen; die Mail enthält das als echte Formatierung, die Nur-Text-Fassung kommt ohne die Zeichen aus
+- **Einfache Formatierung in Agent-Mails:** Agents können fett (`**…**`), kursiv (`*…*`), unterstrichen (`<u>…</u>`), Überschriften (`#`, `##`, `###`) und Listen mit Punkten oder Nummern (`- `, `1. `) setzen; die Mail enthält das als echte Formatierung, die Nur-Text-Fassung kommt ohne die Zeichen aus
 - **Rechte-Stufen je Agent und Konto** (kein Zugriff, nur lesen, Entwürfe, voll) und eine Liste
   **erlaubter Empfänger**: An andere senden Agents nie
 - **Aktivitätsprotokoll** mit dem Namen des Agents bei jedem Aufruf; Verschieben, Archivieren,

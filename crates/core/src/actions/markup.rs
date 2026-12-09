@@ -1,52 +1,129 @@
-//! The small markup subset agents may use in mail text: `**bold**`, `*italic*`,
-//! `<u>underline</u>` and `#`/`##`/`###` heading lines. Everything else stays literal text.
+//! The small markup subset agents may use in mail text: `**bold**`, `*italic*`, the tags
+//! `<b>`/`<strong>`, `<i>`/`<em>` and `<u>`, `#`/`##`/`###` heading lines, bullet lists
+//! (`- `, `* `, `• `) and numbered lists (`1. `, `1) `). Everything else stays literal text.
 //!
 //! One pass per line builds both renderings, so the HTML part and the plain part always agree
-//! on what was a marker and what was text.
+//! on what was a marker and what was text. The plain part keeps list markers as written.
 
 use super::compose::escape_html;
 
-/// Agent text in both renderings: an HTML fragment of `<p>` and `<h1>`..`<h3>` blocks, and the
-/// same text without the markers that were recognised.
+/// Agent text in both renderings: an HTML fragment of `<p>`, `<h1>`..`<h3>`, `<ul>` and `<ol>`
+/// blocks, and the same text without the inline markers that were recognised.
 pub(crate) struct Rendered {
     pub html: String,
     pub text: String,
 }
 
+/// The block being collected, as the HTML of its lines or items.
+enum Block {
+    None,
+    Paragraph(Vec<String>),
+    Bullets(Vec<String>),
+    /// The first item's number as written, and the items.
+    Numbered(String, Vec<String>),
+}
+
 /// `input` has `\n` line breaks only. Text without markup gives exactly one `<p>` per paragraph
 /// with `<br>` between its lines, and an unchanged plain text.
 pub(crate) fn render(input: &str) -> Rendered {
+    let lines: Vec<&str> = input.split('\n').collect();
+    // One numbered line alone is a sentence ("1. Mai ist Feiertag"), two in a row are a list.
+    let in_numbered_list = |i: usize| {
+        i.checked_sub(1)
+            .is_some_and(|p| numbered(lines[p]).is_some())
+            || lines.get(i + 1).is_some_and(|l| numbered(l).is_some())
+    };
     let mut html = String::new();
     let mut text = String::new();
-    let mut paragraph: Vec<String> = Vec::new();
-    for (i, line) in input.split('\n').enumerate() {
+    let mut block = Block::None;
+    for (i, line) in lines.iter().copied().enumerate() {
         if i > 0 {
             text.push('\n');
         }
         if line.is_empty() {
-            flush(&mut paragraph, &mut html);
+            close(&mut block, &mut html);
         } else if let Some((level, title)) = heading(line) {
-            flush(&mut paragraph, &mut html);
+            close(&mut block, &mut html);
             let (h, t) = inline(title);
             html.push_str(&format!("<h{level}>{h}</h{level}>\n"));
             text.push_str(&t);
+        } else if let Some(item) = bullet(line) {
+            if !matches!(block, Block::Bullets(_)) {
+                close(&mut block, &mut html);
+                block = Block::Bullets(Vec::new());
+            }
+            let h = list_item(line, item, &mut text);
+            if let Block::Bullets(items) = &mut block {
+                items.push(h);
+            }
+        } else if let Some((number, item)) = numbered(line).filter(|_| in_numbered_list(i)) {
+            if !matches!(block, Block::Numbered(..)) {
+                close(&mut block, &mut html);
+                block = Block::Numbered(number.to_string(), Vec::new());
+            }
+            let h = list_item(line, item, &mut text);
+            if let Block::Numbered(_, items) = &mut block {
+                items.push(h);
+            }
         } else {
-            // `\# Title` is the way to write a line that would otherwise be a heading.
-            let escaped = line.strip_prefix('\\').filter(|l| heading(l).is_some());
+            // `\# Title` and `\- item` write a line that would otherwise be a heading or bullet.
+            let escaped = line
+                .strip_prefix('\\')
+                .filter(|l| heading(l).is_some() || bullet(l).is_some());
             let (h, t) = inline(escaped.unwrap_or(line));
-            paragraph.push(h);
+            if !matches!(block, Block::Paragraph(_)) {
+                close(&mut block, &mut html);
+                block = Block::Paragraph(Vec::new());
+            }
+            if let Block::Paragraph(lines) = &mut block {
+                lines.push(h);
+            }
             text.push_str(&t);
         }
     }
-    flush(&mut paragraph, &mut html);
+    close(&mut block, &mut html);
     Rendered { html, text }
 }
 
-fn flush(paragraph: &mut Vec<String>, html: &mut String) {
-    if !paragraph.iter().all(|l| l.trim().is_empty()) {
-        html.push_str(&format!("<p>{}</p>\n", paragraph.join("<br>")));
+/// Writes the collected block to `html` and starts over.
+fn close(block: &mut Block, html: &mut String) {
+    let items = |items: Vec<String>, html: &mut String| {
+        for item in items {
+            html.push_str(&format!("<li>{item}</li>\n"));
+        }
+    };
+    match std::mem::replace(block, Block::None) {
+        Block::None => {}
+        Block::Paragraph(lines) => {
+            if !lines.iter().all(|l| l.trim().is_empty()) {
+                html.push_str(&format!("<p>{}</p>\n", lines.join("<br>")));
+            }
+        }
+        Block::Bullets(list) => {
+            html.push_str("<ul>\n");
+            items(list, html);
+            html.push_str("</ul>\n");
+        }
+        Block::Numbered(first, list) => {
+            match first.parse::<u32>().ok().filter(|n| *n != 1) {
+                Some(n) => html.push_str(&format!("<ol start=\"{n}\">\n")),
+                None => html.push_str("<ol>\n"),
+            }
+            items(list, html);
+            html.push_str("</ol>\n");
+        }
     }
-    paragraph.clear();
+}
+
+/// The HTML of a list line's `item` (the end of `line`); the plain text gets the line as
+/// written, without the item's inline markers.
+fn list_item(line: &str, item: &str, text: &mut String) -> String {
+    let content = item.trim_end();
+    let (h, t) = inline(content);
+    text.push_str(&line[..line.len() - item.len()]);
+    text.push_str(&t);
+    text.push_str(&item[content.len()..]);
+    h
 }
 
 /// One to three `#`, a space, then text: the level and the title.
@@ -60,6 +137,31 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     (rest.starts_with(' ') && !title.is_empty()).then_some((level, title))
 }
 
+/// The item of a `- `, `* ` or `• ` line (may be indented): the rest of the line.
+fn bullet(line: &str) -> Option<&str> {
+    let l = line.trim_start();
+    let item = ["- ", "* ", "• "]
+        .iter()
+        .find_map(|marker| l.strip_prefix(marker))?
+        .trim_start();
+    (!item.trim_end().is_empty()).then_some(item)
+}
+
+/// Number and item of a `12. item` or `12) item` line (may be indented).
+fn numbered(line: &str) -> Option<(&str, &str)> {
+    let l = line.trim_start();
+    let digits = l.bytes().take_while(u8::is_ascii_digit).count();
+    if !(1..=3).contains(&digits) {
+        return None;
+    }
+    let rest = &l[digits..];
+    let item = rest
+        .strip_prefix(". ")
+        .or_else(|| rest.strip_prefix(") "))?
+        .trim_start();
+    (!item.trim_end().is_empty()).then_some((&l[..digits], item))
+}
+
 enum Token {
     Char(char),
     /// A run of `len` stars. `close` and `open` hold the sizes (1 = em, 2 = strong) of the tags
@@ -69,41 +171,52 @@ enum Token {
         close: Vec<usize>,
         open: Vec<usize>,
     },
-    /// `<u>` or `</u>` as written; literal unless matched.
-    Underline {
+    /// An opening or closing tag as written; literal unless matched. `kind` indexes `TAGS`.
+    Tag {
         raw: String,
         closing: bool,
+        kind: usize,
         matched: bool,
     },
 }
 
-/// A marker that may still be closed further right on the line. `stars` is 0 for `<u>`.
+/// The tags an agent may write, with their index into `TAG_HTML`.
+const TAGS: [(&str, usize); 5] = [("u", 0), ("b", 1), ("strong", 1), ("i", 2), ("em", 2)];
+const TAG_HTML: [&str; 3] = ["u", "strong", "em"];
+
+/// A marker that may still be closed further right on the line: a star run with `stars` left,
+/// or (`stars` 0) a tag of kind `tag`.
 struct Opener {
     token: usize,
     stars: usize,
+    tag: usize,
 }
 
 /// Open markers of one line, with a count per class so a closer that cannot match costs nothing.
 #[derive(Default)]
 struct Openers {
     stack: Vec<Opener>,
-    /// Indexed by `class`: `<u>`, one star, two stars, three or more.
-    count: [usize; 4],
+    /// Indexed by `class`: the three tag kinds, then one star, two stars, three or more.
+    count: [usize; 6],
 }
 
-fn class(stars: usize) -> usize {
-    stars.min(3)
+fn class(stars: usize, tag: usize) -> usize {
+    if stars == 0 {
+        tag
+    } else {
+        2 + stars.min(3)
+    }
 }
 
 impl Openers {
-    fn push(&mut self, token: usize, stars: usize) {
-        self.count[class(stars)] += 1;
-        self.stack.push(Opener { token, stars });
+    fn push(&mut self, token: usize, stars: usize, tag: usize) {
+        self.count[class(stars, tag)] += 1;
+        self.stack.push(Opener { token, stars, tag });
     }
 
     fn pop(&mut self) {
         if let Some(o) = self.stack.pop() {
-            self.count[class(o.stars)] -= 1;
+            self.count[class(o.stars, o.tag)] -= 1;
         }
     }
 
@@ -119,7 +232,7 @@ impl Openers {
     }
 
     fn has_star_for(&self, left: usize) -> bool {
-        let [_, one, two, more] = self.count;
+        let [_, _, _, one, two, more] = self.count;
         match left {
             1 => one + more > 0,
             2 => two + more > 0,
@@ -149,9 +262,14 @@ fn inline(line: &str) -> (String, String) {
             let after = chars.get(i + len).copied();
             star_run(&mut tokens, &mut openers, len, before, after);
             i += len;
-        } else if let Some((raw, closing)) = underline_tag(&chars[i..]) {
+        } else if c == '\\' && tag_at(&chars[i + 1..]).is_some() {
+            // An escaped tag is text; the backslash is not.
+            i += 1;
+            tokens.push(Token::Char(chars[i]));
+            i += 1;
+        } else if let Some((raw, closing, kind)) = tag_at(&chars[i..]) {
             i += raw.chars().count();
-            underline(&mut tokens, &mut openers, raw, closing);
+            tag(&mut tokens, &mut openers, raw, closing, kind);
         } else {
             tokens.push(Token::Char(c));
             i += 1;
@@ -181,26 +299,27 @@ fn escapes_a_marker(chars: &[char], at: usize, openers: &Openers, escaped: bool)
     let len = chars[at + 1..].iter().take_while(|c| **c == '*').count();
     let before = at.checked_sub(1).map(|p| chars[p]);
     let after = chars.get(at + 1 + len).copied();
-    let [_, one, two, more] = openers.count;
+    let [_, _, _, one, two, more] = openers.count;
     can_open(before, after) || (can_close(before, after) && (escaped || one + two + more > 0))
 }
 
-fn underline_tag(rest: &[char]) -> Option<(String, bool)> {
-    let is = |tag: &str| {
-        rest.len() >= tag.len()
-            && rest
-                .iter()
-                .zip(tag.chars())
-                .all(|(a, b)| a.eq_ignore_ascii_case(&b))
-    };
-    let (len, closing) = if is("<u>") {
-        (3, false)
-    } else if is("</u>") {
-        (4, true)
-    } else {
+/// The tag at the start of `rest` (ASCII case ignored, no attributes): as written, whether it
+/// closes, and its kind.
+fn tag_at(rest: &[char]) -> Option<(String, bool, usize)> {
+    if rest.first() != Some(&'<') {
         return None;
-    };
-    Some((rest[..len].iter().collect(), closing))
+    }
+    let closing = rest.get(1) == Some(&'/');
+    let name_at = 1 + usize::from(closing);
+    TAGS.iter().find_map(|(name, kind)| {
+        let end = name_at + name.len();
+        let fits = rest.get(end) == Some(&'>')
+            && rest[name_at..end]
+                .iter()
+                .zip(name.chars())
+                .all(|(a, b)| a.eq_ignore_ascii_case(&b));
+        fits.then(|| (rest[..=end].iter().collect(), closing, *kind))
+    })
 }
 
 fn star_run(
@@ -242,7 +361,7 @@ fn star_run(
         left -= size;
         openers.pop();
         if stars > size {
-            openers.push(token, stars - size);
+            openers.push(token, stars - size, 0);
         }
     }
     tokens.push(Token::Stars {
@@ -251,32 +370,36 @@ fn star_run(
         open: Vec::new(),
     });
     if can_open && left > 0 {
-        openers.push(me, left);
+        openers.push(me, left, 0);
     }
 }
 
-fn underline(tokens: &mut Vec<Token>, openers: &mut Openers, raw: String, closing: bool) {
+fn tag(tokens: &mut Vec<Token>, openers: &mut Openers, raw: String, closing: bool, kind: usize) {
     let me = tokens.len();
     let mut matched = false;
     if !closing {
-        openers.push(me, 0);
-    } else if openers.count[0] > 0 {
-        let at = openers.stack.iter().rposition(|o| o.stars == 0);
-        // `<u></u>` has nothing to underline and stays text.
+        openers.push(me, 0, kind);
+    } else if openers.count[kind] > 0 {
+        let at = openers
+            .stack
+            .iter()
+            .rposition(|o| o.stars == 0 && o.tag == kind);
+        // `<u></u>` has nothing to format and stays text.
         if let Some(at) = at.filter(|at| openers.stack[*at].token + 1 != me) {
             while openers.stack.len() > at + 1 {
                 openers.pop();
             }
-            if let Token::Underline { matched, .. } = &mut tokens[openers.stack[at].token] {
+            if let Token::Tag { matched, .. } = &mut tokens[openers.stack[at].token] {
                 *matched = true;
             }
             openers.pop();
             matched = true;
         }
     }
-    tokens.push(Token::Underline {
+    tokens.push(Token::Tag {
         raw,
         closing,
+        kind,
         matched,
     });
 }
@@ -311,17 +434,19 @@ fn emit(tokens: &[Token]) -> (String, String) {
                     }
                 }
             }
-            Token::Underline {
+            Token::Tag {
                 closing,
+                kind,
                 matched: true,
                 ..
             } => {
                 html.push_str(&escape_html(&literal));
                 text.push_str(&literal);
                 literal.clear();
-                html.push_str(if *closing { "</u>" } else { "<u>" });
+                let slash = if *closing { "/" } else { "" };
+                html.push_str(&format!("<{slash}{}>", TAG_HTML[*kind]));
             }
-            Token::Underline { raw, .. } => literal.push_str(raw),
+            Token::Tag { raw, .. } => literal.push_str(raw),
         }
     }
     html.push_str(&escape_html(&literal));
@@ -401,7 +526,8 @@ mod tests {
             "C# und F#",
             "#### vier",
             "x # y",
-            "<b>fett</b>",
+            "<s>durch</s>",
+            "<b class=x>fett</b>",
             "<u>offen",
             "offen</u>",
             "<u></u>",
@@ -410,7 +536,6 @@ mod tests {
             "offen**",
             "****",
             "** x **",
-            "* Punkt eins",
             "*.txt und *.md",
             "Preis* und *zzgl. MwSt",
             "5* Hotel, 4* Hotel",
@@ -519,6 +644,83 @@ mod tests {
     }
 
     #[test]
+    fn bold_and_italic_tags() {
+        assert_eq!(
+            h("<b>a</b> <strong>b</strong> <i>c</i> <em>d</em> <B>e</B>"),
+            "<p><strong>a</strong> <strong>b</strong> <em>c</em> <em>d</em> <strong>e</strong></p>\n"
+        );
+        assert_eq!(h("<b>a</strong>"), "<p><strong>a</strong></p>\n");
+        assert_eq!(h("<b>a</i>"), "<p>&lt;b&gt;a&lt;/i&gt;</p>\n");
+        assert_eq!(
+            h("<b><i>x</b></i>"),
+            "<p><strong>&lt;i&gt;x</strong>&lt;/i&gt;</p>\n"
+        );
+        assert_eq!(t("<b>a</b> <i>c</i>"), "a c");
+        assert_eq!(h("\\<b>x</b>"), "<p>&lt;b&gt;x&lt;/b&gt;</p>\n");
+        assert_eq!(t("\\<b>x</b>"), "<b>x</b>");
+        assert_eq!(h("C:\\<x>"), "<p>C:\\&lt;x&gt;</p>\n");
+    }
+
+    #[test]
+    fn bullet_lists() {
+        let i = "- eins\n- **zwei**\n* drei\n• vier";
+        assert_eq!(
+            h(i),
+            "<ul>\n<li>eins</li>\n<li><strong>zwei</strong></li>\n<li>drei</li>\n<li>vier</li>\n</ul>\n"
+        );
+        assert_eq!(t(i), "- eins\n- zwei\n* drei\n• vier");
+        assert_eq!(
+            h("Punkte:\n- a\n- b\nEnde"),
+            "<p>Punkte:</p>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n<p>Ende</p>\n"
+        );
+        assert_eq!(h("  -  eingerückt  "), "<ul>\n<li>eingerückt</li>\n</ul>\n");
+        assert_eq!(t("  -  eingerückt  "), "  -  eingerückt  ");
+        assert_eq!(
+            h("- a\n\n- b"),
+            "<ul>\n<li>a</li>\n</ul>\n<ul>\n<li>b</li>\n</ul>\n"
+        );
+        assert_eq!(h("- <script>"), "<ul>\n<li>&lt;script&gt;</li>\n</ul>\n");
+    }
+
+    #[test]
+    fn numbered_lists_need_two_items() {
+        assert_eq!(
+            h("1. eins\n2. *zwei*"),
+            "<ol>\n<li>eins</li>\n<li><em>zwei</em></li>\n</ol>\n"
+        );
+        assert_eq!(t("1. eins\n2. *zwei*"), "1. eins\n2. zwei");
+        assert_eq!(
+            h("3) drei\n4) vier"),
+            "<ol start=\"3\">\n<li>drei</li>\n<li>vier</li>\n</ol>\n"
+        );
+        assert_eq!(h("1. Mai ist Feiertag"), "<p>1. Mai ist Feiertag</p>\n");
+        assert_eq!(
+            h("Am\n1. Mai ist frei\nund sonst nie"),
+            "<p>Am<br>1. Mai ist frei<br>und sonst nie</p>\n"
+        );
+    }
+
+    #[test]
+    fn list_lookalikes_stay_literal() {
+        for s in [
+            "-- ",
+            "-kein Punkt",
+            "- ",
+            "12.5 kg\n13.5 kg",
+            "2024. Das Jahr\n2025. Noch eins",
+            "1.Punkt\n2.Punkt",
+            "•kein Punkt",
+        ] {
+            let expected = format!("<p>{}</p>\n", escape_html(s).replace('\n', "<br>"));
+            assert_eq!(h(s), expected, "{s}");
+            assert_eq!(t(s), s, "{s}");
+        }
+        assert_eq!(h("\\- kein Punkt"), "<p>- kein Punkt</p>\n");
+        assert_eq!(t("\\- kein Punkt"), "- kein Punkt");
+        assert_eq!(h("\\* kein Punkt"), "<p>* kein Punkt</p>\n");
+    }
+
+    #[test]
     fn hostile_input_is_fast() {
         let start = std::time::Instant::now();
         let a = "*a ".repeat(20_000);
@@ -529,6 +731,10 @@ mod tests {
         let _ = render(&c);
         let d = format!("{}{}", "**a *b ".repeat(10_000), "c* d** ".repeat(10_000));
         let _ = render(&d);
+        let e = format!("{}{}", "<b>".repeat(10_000), "</i>".repeat(10_000));
+        let _ = render(&e);
+        let f = "1. x\n".repeat(20_000);
+        let _ = render(&f);
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 }

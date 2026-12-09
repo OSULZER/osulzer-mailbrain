@@ -55,10 +55,12 @@ pub(super) struct CreateDraftParams {
     /// Subject line.
     subject: String,
     /// Text of the email; Mailbrain adds the signature. Formatting: **bold**, *italic*,
-    /// <u>underline</u> (each opened and closed on one line, around whole words), and lines
-    /// starting with "# ", "## " or "### " as headings. Write \* for a literal asterisk and
-    /// \# for a literal # at the start of a line. Nothing else is formatted: no lists, links,
-    /// code or _underscores_. The plain-text version of the mail comes without the markers.
+    /// <u>underline</u> (also <b> and <i>; each opened and closed on one line, around whole
+    /// words), lines starting with "# ", "## " or "### " as headings, lines starting with
+    /// "- " as a bullet list, and two or more lines starting with "1. ", "2. " as a numbered
+    /// list. A backslash keeps a marker literal: \*, \<b>, and \# or \- at the start of a
+    /// line. Nothing else is formatted: no links, code, nested lists or _underscores_. The
+    /// plain-text version of the mail comes without the inline markers.
     text: String,
     /// "default" (the account's default signature; the default), "none", or a signature id
     /// from list_accounts.
@@ -73,7 +75,8 @@ pub(super) struct ReplyDraftParams {
     message_id: i64,
     /// Text of the reply; Mailbrain adds the signature and quotes the original below.
     /// Formatting as in create_draft: **bold**, *italic*, <u>underline</u>, "# " to "### "
-    /// headings, \* and \# for the literal characters; nothing else.
+    /// headings, "- " bullet and "1. " numbered lists, backslash for literal markers; nothing
+    /// else.
     text: String,
     /// Also address the original's other recipients in Cc (default false: only the sender).
     reply_all: Option<bool>,
@@ -103,8 +106,8 @@ pub(super) struct SendEmailParams {
     /// New email: subject line.
     subject: Option<String>,
     /// New email: text; Mailbrain adds the signature. Formatting as in create_draft:
-    /// **bold**, *italic*, <u>underline</u>, "# " to "### " headings, \* and \# for the
-    /// literal characters; nothing else.
+    /// **bold**, *italic*, <u>underline</u>, "# " to "### " headings, "- " bullet and "1. "
+    /// numbered lists, backslash for literal markers; nothing else.
     text: Option<String>,
     /// New email: "default" (the account's default signature; the default), "none", or a
     /// signature id from list_accounts.
