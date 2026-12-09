@@ -26,7 +26,10 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
 - **Writing style:** a formal and an informal style guide per account, built from your sent mail, so
   agents write like you
 - **Instructions for agents**, general and per account, which every agent reads at the start
-- Several signatures per account, import from Thunderbird and classic Outlook (Windows)
+- Several signatures per account, import from Thunderbird and classic Outlook (Windows), or a
+  signature read from an `.html` / `.txt` file for every mail: changes to the file apply at once,
+  images in the file's folder are sent inline, and a file that cannot be read refuses the mail
+  instead of sending it without the signature
 - Several accounts, Gmail preset, start at login (in the tray), automatic updates from GitHub
   (signed), English and German user interface
 

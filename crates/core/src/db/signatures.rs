@@ -15,9 +15,12 @@ pub struct Signature {
     pub created_at: i64,
     /// Where an imported signature came from (`thunderbird` or `outlook`); `None` for own ones.
     pub source: Option<String>,
+    /// A file the signature is read from at compose time (see `signature_file`); `None`: the
+    /// stored text and HTML.
+    pub file_path: Option<String>,
 }
 
-const COLUMNS: &str = "id, account_id, name, text, html, is_default, created_at, source";
+const COLUMNS: &str = "id, account_id, name, text, html, is_default, created_at, source, file_path";
 
 fn from_row(r: &Row) -> rusqlite::Result<Signature> {
     Ok(Signature {
@@ -29,6 +32,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Signature> {
         is_default: r.get(5)?,
         created_at: r.get(6)?,
         source: r.get(7)?,
+        file_path: r.get(8)?,
     })
 }
 
@@ -81,6 +85,18 @@ pub fn update(c: &Connection, id: i64, name: &str, text: &str, html: Option<&str
 }
 
 /// Records where an imported signature came from.
+/// `None` clears the file: the stored text and HTML are used again.
+pub fn set_file_path(c: &Connection, id: i64, path: Option<&str>) -> Result<()> {
+    let n = c.execute(
+        "UPDATE signatures SET file_path = ?1 WHERE id = ?2",
+        params![path, id],
+    )?;
+    if n == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
 pub fn set_source(c: &Connection, id: i64, source: &str) -> Result<()> {
     let n = c.execute(
         "UPDATE signatures SET source = ?1 WHERE id = ?2",

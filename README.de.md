@@ -28,7 +28,10 @@ Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, mac
 - **Schreibstil:** je Konto eine formelle und eine persönliche Schreibanleitung aus deinen gesendeten
   Mails, damit Agents wie du schreiben
 - **Anweisungen für Agents**, allgemein und je Konto, die jeder Agent zu Beginn liest
-- Mehrere Signaturen je Konto, Übernahme aus Thunderbird und dem klassischen Outlook (Windows)
+- Mehrere Signaturen je Konto, Übernahme aus Thunderbird und dem klassischen Outlook (Windows) oder
+  eine Signatur, die bei jeder Mail aus einer `.html`- oder `.txt`-Datei gelesen wird: Änderungen an
+  der Datei gelten sofort, Bilder im Ordner der Datei werden eingebettet, und lässt sich die Datei
+  nicht lesen, lehnt Mailbrain die Mail ab, statt sie ohne Signatur abzulegen
 - Mehrere Konten, Gmail-Vorgabe, Start beim Anmelden (im Infobereich), automatische Updates von GitHub
   (signiert), Oberfläche auf Deutsch und Englisch
 

@@ -868,9 +868,8 @@ mod tests {
     #[test]
     fn agent_text_markup_is_formatted_in_html_and_removed_from_plain() {
         let mut o = base();
-        o.text =
-            "# Angebot\n\nDas ist **wichtig** und *dringend*, <u>bitte</u> lesen.\n2 * 3 * 4"
-                .into();
+        o.text = "# Angebot\n\nDas ist **wichtig** und *dringend*, <u>bitte</u> lesen.\n2 * 3 * 4"
+            .into();
         let (text, html) = decoded_parts(&s(&compose(o, 0).unwrap()));
         assert!(html.contains("<h1>Angebot</h1>"), "{html}");
         assert!(

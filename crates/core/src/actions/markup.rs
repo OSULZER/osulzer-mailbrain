@@ -487,10 +487,7 @@ mod tests {
             h("**fett *und kursiv***"),
             "<p><strong>fett <em>und kursiv</em></strong></p>\n"
         );
-        assert_eq!(
-            h("*a **b** c*"),
-            "<p><em>a <strong>b</strong> c</em></p>\n"
-        );
+        assert_eq!(h("*a **b** c*"), "<p><em>a <strong>b</strong> c</em></p>\n");
         assert_eq!(h("***x***"), "<p><strong><em>x</em></strong></p>\n");
         assert_eq!(h("<u>**x**</u>"), "<p><u><strong>x</strong></u></p>\n");
         assert_eq!(

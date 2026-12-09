@@ -83,12 +83,12 @@ pub struct Roots {
 const MAX_IMAGE_BYTES: u64 = crate::db::signatures::MAX_IMAGE_BYTES as u64;
 const MAX_TOTAL_IMAGE_BYTES: u64 = crate::db::signatures::MAX_IMAGES_TOTAL_BYTES as u64;
 /// Cap for signature files (`.htm`, `.txt`, `sig_file`).
-const MAX_SIGNATURE_FILE_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_SIGNATURE_FILE_BYTES: u64 = 1024 * 1024;
 /// Cap for Thunderbird's `prefs.js` and `profiles.ini`.
 const MAX_CONFIG_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Reads a file of at most `cap` bytes; `None` if it is larger or unreadable.
-fn read_capped(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_capped(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> {
     use std::io::Read;
     let file = std::fs::File::open(path).ok()?;
     if file.metadata().ok()?.len() > cap {
@@ -147,7 +147,7 @@ pub fn load_image(c: &Candidate, reference: &str) -> crate::Result<(Vec<u8>, &'s
     Ok((bytes, img.content_type))
 }
 
-fn content_type_for(path: &std::path::Path) -> Option<&'static str> {
+pub(crate) fn content_type_for(path: &std::path::Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
@@ -213,7 +213,7 @@ impl ImageSet {
 
 /// `src` values of all `<img>` tags with HTML entities decoded. Only the tag's own first
 /// `src` attribute counts: `data-src` and a ` src=` inside another attribute's value do not.
-fn img_srcs(html: &str) -> Vec<String> {
+pub(crate) fn img_srcs(html: &str) -> Vec<String> {
     img_tags(html)
         .iter()
         .filter(|t| t.closed)
@@ -604,12 +604,12 @@ fn decode_entities(s: &str) -> String {
     .into_owned()
 }
 
-fn html_to_text(html: &str) -> String {
+pub(crate) fn html_to_text(html: &str) -> String {
     crate::mail::parts::html_to_text(html).trim().to_string()
 }
 
 /// UTF-8 first, Windows-1252 as fallback.
-fn decode_utf8_or_1252(bytes: &[u8]) -> String {
+pub(crate) fn decode_utf8_or_1252(bytes: &[u8]) -> String {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
@@ -617,7 +617,7 @@ fn decode_utf8_or_1252(bytes: &[u8]) -> String {
     }
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
