@@ -521,6 +521,7 @@ impl<S: MailSource> SyncEngine<S> {
 
     /// Fetches headers for UIDs `floor..=hi`, descending in `HEADER_BATCH` windows.
     /// Returns `false` if cancelled before the range was finished.
+    #[allow(clippy::too_many_arguments)]
     async fn fetch_range(
         &mut self,
         key: FolderKey,
