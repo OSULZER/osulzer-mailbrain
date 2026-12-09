@@ -53,6 +53,17 @@ pub fn set_update_check(c: &Connection, on: bool) -> Result<()> {
     set_meta(c, UPDATE_CHECK, if on { "on" } else { "off" })
 }
 
+const SPAM_SOUND: &str = "spam.sound";
+
+/// Whether a sound plays when the spam filter moves mails; off unless set.
+pub fn get_spam_sound(c: &Connection) -> Result<bool> {
+    Ok(get_meta(c, SPAM_SOUND)?.as_deref() == Some("on"))
+}
+
+pub fn set_spam_sound(c: &Connection, on: bool) -> Result<()> {
+    set_meta(c, SPAM_SOUND, if on { "on" } else { "off" })
+}
+
 const AUTOSTART_INITIALIZED: &str = "autostart_initialized";
 
 /// Whether the first start of a release build already switched on the start at login (or tried
@@ -303,6 +314,16 @@ mod tests {
         })
         .unwrap();
         assert_eq!(db.read(get_ui_language).unwrap(), UiLanguage::System);
+    }
+
+    #[test]
+    fn spam_sound_defaults_off_and_round_trips() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(!db.read(get_spam_sound).unwrap());
+        db.write(|tx| set_spam_sound(tx, true)).unwrap();
+        assert!(db.read(get_spam_sound).unwrap());
+        db.write(|tx| set_spam_sound(tx, false)).unwrap();
+        assert!(!db.read(get_spam_sound).unwrap());
     }
 
     #[test]
