@@ -31,7 +31,9 @@ pub(crate) fn render(input: &str) -> Rendered {
             html.push_str(&format!("<h{level}>{h}</h{level}>\n"));
             text.push_str(&t);
         } else {
-            let (h, t) = inline(line);
+            // `\# Title` is the way to write a line that would otherwise be a heading.
+            let escaped = line.strip_prefix('\\').filter(|l| heading(l).is_some());
+            let (h, t) = inline(escaped.unwrap_or(line));
             paragraph.push(h);
             text.push_str(&t);
         }
@@ -131,12 +133,15 @@ fn inline(line: &str) -> (String, String) {
     let chars: Vec<char> = line.chars().collect();
     let mut tokens: Vec<Token> = Vec::new();
     let mut openers = Openers::default();
+    // Whether a `\*` was honoured earlier on the line: its partner may then be escaped too.
+    let mut escaped = false;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
-        if c == '\\' && (next == Some('*') || (i == 0 && next == Some('#'))) {
-            tokens.push(Token::Char(chars[i + 1]));
+        if c == '\\' && next == Some('*') && escapes_a_marker(&chars, i, &openers, escaped) {
+            tokens.push(Token::Char('*'));
+            escaped = true;
             i += 2;
         } else if c == '*' {
             let len = chars[i..].iter().take_while(|c| **c == '*').count();
@@ -153,6 +158,31 @@ fn inline(line: &str) -> (String, String) {
         }
     }
     emit(&tokens)
+}
+
+/// Whether a star run between `before` and `after` may open formatting: it leans on the text
+/// to its right and does not sit inside or behind a word or bracket. Stars in globs, paths
+/// and formulas (`*.log`, `(a)*(b)`, `*/2`) are not markers.
+fn can_open(before: Option<char>, after: Option<char>) -> bool {
+    after.is_some_and(|c| !c.is_whitespace() && !".,;:!?)]}/\\=".contains(c))
+        && !before.is_some_and(|c| c.is_alphanumeric() || ")]}\\".contains(c))
+}
+
+/// The mirror of `can_open` for the closing side (`temp*`, `COUNT(*)`, `/tmp/*` do not close).
+fn can_close(before: Option<char>, after: Option<char>) -> bool {
+    before.is_some_and(|c| !c.is_whitespace() && !"([{/\\=".contains(c))
+        && !after.is_some_and(|c| c.is_alphanumeric() || "([{".contains(c))
+}
+
+/// Whether the backslash at `at` (a star follows) escapes a star that would otherwise be a
+/// marker: one that could open, or one that could close something opened (or escaped) before
+/// it. Where the star is text anyway (`C:\temp\*.pdf`, `a\*b`) the backslash is text too.
+fn escapes_a_marker(chars: &[char], at: usize, openers: &Openers, escaped: bool) -> bool {
+    let len = chars[at + 1..].iter().take_while(|c| **c == '*').count();
+    let before = at.checked_sub(1).map(|p| chars[p]);
+    let after = chars.get(at + 1 + len).copied();
+    let [_, one, two, more] = openers.count;
+    can_open(before, after) || (can_close(before, after) && (escaped || one + two + more > 0))
 }
 
 fn underline_tag(rest: &[char]) -> Option<(String, bool)> {
@@ -180,10 +210,8 @@ fn star_run(
     before: Option<char>,
     after: Option<char>,
 ) {
-    let can_close =
-        before.is_some_and(|c| !c.is_whitespace()) && !after.is_some_and(char::is_alphanumeric);
-    let can_open =
-        after.is_some_and(|c| !c.is_whitespace()) && !before.is_some_and(char::is_alphanumeric);
+    let can_close = can_close(before, after);
+    let can_open = can_open(before, after);
     let me = tokens.len();
     let mut close = Vec::new();
     let mut left = len;
@@ -435,6 +463,59 @@ mod tests {
         );
         assert_eq!(h("**a *b**"), "<p><strong>a *b</strong></p>\n");
         assert_eq!(h("*a **b*"), "<p><em>a **b</em></p>\n");
+    }
+
+    #[test]
+    fn stars_next_to_punctuation_stay_literal() {
+        for s in [
+            "Bitte *.log und temp* löschen",
+            "/var/log/*.log /tmp/*.tmp",
+            "Kopiere *.* nach D:",
+            "Preis (*) und Versand (*)",
+            "SELECT COUNT(*) FROM a; SELECT COUNT(*) FROM b",
+            "(Stunden)*(Satz) und (Netto)*(1,2)",
+            "0 */2 * * * /pfad/*.sh",
+            "f(*args) und g(*args)",
+            "Kolleg*innen und Kund*innen",
+            "x *= 2 und y *= 3",
+        ] {
+            let expected = format!("<p>{}</p>\n", escape_html(s));
+            assert_eq!(h(s), expected, "{s}");
+            assert_eq!(t(s), s, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_backslash_stays_where_there_is_nothing_to_escape() {
+        for s in [
+            "C:\\Daten\\*.pdf",
+            "dir C:\\temp\\*",
+            "a\\*b",
+            "\\#hashtag",
+            "\\#### x",
+            "Zeile\\n",
+        ] {
+            let expected = format!("<p>{}</p>\n", escape_html(s));
+            assert_eq!(h(s), expected, "{s}");
+            assert_eq!(t(s), s, "{s}");
+        }
+        assert_eq!(h("# \\#x"), "<h1>\\#x</h1>\n");
+    }
+
+    #[test]
+    fn symbols_and_emoji_may_start_and_end_formatted_text() {
+        assert_eq!(
+            h("**€ 500** *+43 1* **😀 Hallo!** **„Zitat“** **100 %**"),
+            "<p><strong>€ 500</strong> <em>+43 1</em> <strong>😀 Hallo!</strong> \
+             <strong>„Zitat“</strong> <strong>100 %</strong></p>\n"
+        );
+    }
+
+    #[test]
+    fn leftover_stars_stay_as_text() {
+        assert_eq!(h("***a* b"), "<p>**<em>a</em> b</p>\n");
+        assert_eq!(h("*a***"), "<p><em>a</em>**</p>\n");
+        assert_eq!(h("<U>offen"), "<p>&lt;U&gt;offen</p>\n");
     }
 
     #[test]
