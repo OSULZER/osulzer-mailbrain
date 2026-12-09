@@ -353,11 +353,14 @@ pub fn compose(o: Outgoing, now: i64) -> crate::Result<Composed> {
         text.push_str("\n\n");
         text.push_str(&header);
         text.push('\n');
-        text.push_str(&quote_text(&r.quoted_text));
+        let quoted = super::quote::tidy(&normalize_newlines(&r.quoted_text));
+        text.push_str(&quote_text(&quoted));
+        // type="cite" marks a quotation for Thunderbird and Apple Mail; the inline style draws
+        // the bar in programs that only look at styles.
         html.push_str(&format!(
-            "<p>{}</p>\n<blockquote>{}</blockquote>\n",
+            "<p>{}</p>\n<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #729fcf;padding-left:1ex\">{}</blockquote>\n",
             escape_html(&header),
-            html_lines(normalize_newlines(&r.quoted_text).trim_end_matches('\n'))
+            html_lines(&quoted)
         ));
         message_ids = r
             .message_id_header
@@ -815,9 +818,31 @@ mod tests {
         assert!(sig < hdr, "{text}");
         assert!(text.contains("> Hallo\n> Welt"), "{text}");
         let hs = html.find("<b>Olli</b>").expect("html sig");
-        let hq = html.find("<blockquote>").expect("quote");
+        let hq = html.find("<blockquote ").expect("quote");
         assert!(hs < hq, "{html}");
         assert!(html.contains("Zeile 1<br>Zeile 2"), "{html}");
+    }
+
+    #[test]
+    fn the_quote_is_tidied_and_marked_as_a_citation() {
+        let mut o = base();
+        o.reply = Some(ReplyContext {
+            message_id_header: None,
+            parent_references: None,
+            parent_in_reply_to: None,
+            date: None,
+            from: None,
+            quoted_text:
+                "Hallo\r\n\r\n\r\n\r\nPeter\r\n[cid:logo.png@01DC]\r\np@y.com<mailto:p@y.com>\r\n"
+                    .into(),
+        });
+        let c = compose(o, 1_700_000_100).unwrap();
+        let (text, html) = decoded_parts(&s(&c));
+        assert!(text.contains("> Hallo\n>\n> Peter\n> p@y.com\n"), "{text}");
+        assert!(
+            html.contains("<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #729fcf;padding-left:1ex\">Hallo<br><br>Peter<br>p@y.com</blockquote>"),
+            "{html}"
+        );
     }
 
     #[test]
