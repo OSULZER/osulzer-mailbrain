@@ -121,6 +121,7 @@ export const de = {
   'msg.llm_invalid_url': 'Die Adresse des Dienstes ist ungültig.',
   'msg.llm_unreachable': 'Der Dienst ist nicht erreichbar.',
   'msg.llm_timeout': 'Der Dienst hat nicht rechtzeitig geantwortet.',
+  'msg.llm_connection_lost': 'Die Verbindung zum Dienst ist abgebrochen.',
   'msg.llm_auth': 'Der Dienst hat den API-Schlüssel abgelehnt.',
   'msg.llm_http': 'Der Dienst antwortete mit dem Fehler {status}.',
   'msg.llm_http_body': 'Der Dienst antwortete mit dem Fehler {status}: {body}',

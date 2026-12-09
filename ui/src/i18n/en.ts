@@ -123,6 +123,7 @@ export const en: Record<Key, string> = {
   'msg.llm_invalid_url': "The service's address is invalid.",
   'msg.llm_unreachable': 'The service cannot be reached.',
   'msg.llm_timeout': 'The service did not answer in time.',
+  'msg.llm_connection_lost': 'The connection to the service broke off.',
   'msg.llm_auth': 'The service rejected the API key.',
   'msg.llm_http': 'The service answered with error {status}.',
   'msg.llm_http_body': 'The service answered with error {status}: {body}',

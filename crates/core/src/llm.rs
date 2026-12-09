@@ -45,6 +45,9 @@ pub enum LlmError {
     Unreachable,
     #[error("endpoint timed out")]
     Timeout,
+    /// The connection was made, then closed or reset before the answer was complete.
+    #[error("connection to the endpoint broke off")]
+    ConnectionLost,
     #[error("endpoint rejected the API key")]
     Auth,
     #[error("endpoint answered HTTP {status}")]
@@ -81,6 +84,7 @@ impl LlmError {
             LlmError::InvalidUrl => m(Code::LlmInvalidUrl),
             LlmError::Unreachable => m(Code::LlmUnreachable),
             LlmError::Timeout => m(Code::LlmTimeout),
+            LlmError::ConnectionLost => m(Code::LlmConnectionLost),
             LlmError::Auth => m(Code::LlmAuth),
             LlmError::Http { status, body } if body.is_empty() => {
                 m(Code::LlmHttp).with("status", *status)
@@ -164,13 +168,17 @@ fn client(timeout: Duration) -> Result<Client, LlmError> {
         .map_err(|_| LlmError::Unreachable)
 }
 
+/// No connection made (refused, DNS, no route, connect timeout): `Unreachable`. Once connected,
+/// an expired time limit is `Timeout` and anything else (closed, reset) is `ConnectionLost`.
 fn map_send_error(e: reqwest::Error) -> LlmError {
-    if e.is_timeout() {
-        LlmError::Timeout
-    } else if e.is_builder() {
+    if e.is_builder() {
         LlmError::InvalidUrl
-    } else {
+    } else if e.is_connect() {
         LlmError::Unreachable
+    } else if e.is_timeout() {
+        LlmError::Timeout
+    } else {
+        LlmError::ConnectionLost
     }
 }
 
@@ -719,10 +727,49 @@ mod tests {
 
     #[tokio::test]
     async fn chat_unreachable() {
-        // Nothing listens on the port of a dropped mock.
-        let url = Mock::start(Reply::Never).await.base_url.clone();
-        let out = chat(&ep(&url), "s", "u", Duration::from_secs(2)).await;
+        // Nothing listens on a port that was just freed: the connection is refused.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}/v1");
+        let out = chat(&ep(&url), "s", "u", Duration::from_secs(30)).await;
         assert_eq!(out, Err(LlmError::Unreachable));
+    }
+
+    #[tokio::test]
+    async fn a_connect_timeout_is_unreachable() {
+        // A blackhole address and a connect limit that expires at once: whatever the network
+        // does (time out or refuse), no connection was made, so the endpoint is unreachable.
+        crate::tls::install_ring_provider();
+        let http = Client::builder()
+            .connect_timeout(Duration::from_millis(1))
+            .build()
+            .unwrap();
+        let e = http
+            .post("http://10.255.255.1:9/v1/chat/completions")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(e.is_connect(), "{e:?}");
+        assert_eq!(map_send_error(e), LlmError::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn a_hang_up_after_the_request_is_a_lost_connection() {
+        let mock = Mock::start(Reply::Hangup).await;
+        let out = chat(&ep(&mock.base_url), "s", "u", Duration::from_secs(5)).await;
+        assert_eq!(out, Err(LlmError::ConnectionLost));
+        assert_eq!(mock.connections(), 1);
+    }
+
+    #[test]
+    fn a_lost_connection_has_its_own_message() {
+        assert_eq!(
+            LlmError::ConnectionLost.message(),
+            UiMessage::new(Code::LlmConnectionLost)
+        );
     }
 
     #[tokio::test]

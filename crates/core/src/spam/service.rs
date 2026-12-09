@@ -339,10 +339,11 @@ async fn handle(
     };
     let judged = match answer {
         Ok(answer) => parse(&answer),
-        // The endpoint cannot be reached at all, not the mail at fault: no attempt is used up,
-        // the entry is tried again on a later wake (the loop waits after a stopped pass). A
-        // timeout counts against the mail below, so a mail that always times out cannot block
-        // the ones behind it.
+        // No connection could be made (host off, refused, DNS, connect timeout): not the
+        // mail's fault, no attempt is used up, the entry is tried again on a later wake (the
+        // loop waits after a stopped pass). Whatever fails after the connection was made (an
+        // answer timeout, a hang-up, HTTP errors) counts against the mail below, so a mail
+        // that always fails cannot block the ones behind it.
         Err(LlmError::Unreachable) => return Ok(Handled::Stop),
         Err(e) => {
             let err = e.to_string();
@@ -1036,21 +1037,67 @@ mod tests {
         assert_eq!(params["reason"], "Zu lang.");
     }
 
+    /// The address of an endpoint whose host refuses the connection (nothing listens).
+    async fn refused_url() -> String {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        format!("http://127.0.0.1:{port}/v1")
+    }
+
     #[tokio::test]
     async fn an_unreachable_endpoint_costs_no_attempt() {
-        let mock = Mock::start(Reply::Hangup).await;
-        let f = fx(&mock.base_url);
+        let f = fx(&refused_url().await);
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
         let mut now = unix_now();
-        for _ in 0..MAX_ATTEMPTS + 2 {
+        for _ in 0..3 {
             assert_eq!(f.run_at(now).await, 0);
             now += 10_000_000;
         }
-        // Asked on every pass: the mail is still due, its entry untouched.
-        assert_eq!(mock.connections(), MAX_ATTEMPTS as usize + 2);
+        // The mail is still due, its entry untouched.
         assert_eq!(f.entry(id), Some(0));
         assert!(f.in_inbox(id));
         assert!(f.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_endpoint_ends_a_full_pass_without_asking_for_more() {
+        // `more: false` is what makes the loop wait for the next wake instead of running again.
+        let f = fx(&refused_url().await);
+        let ids: Vec<i64> = (0..PASS_LIMIT + 5)
+            .map(|i| f.mail(&format!("<{i}@x>"), &format!("s{i}@b.com"), "x", Some("x")))
+            .collect();
+        let cancel = CancellationToken::new();
+        let p = pass(
+            &f.db,
+            f.secrets.as_ref(),
+            &f.actions,
+            unix_now(),
+            &|_| {},
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert!(!p.more);
+        assert_eq!(p.moved, 0);
+        assert!(ids.iter().all(|id| f.entry(*id) == Some(0)));
+    }
+
+    #[tokio::test]
+    async fn a_hang_up_mid_request_counts_against_the_mail() {
+        // The endpoint was reached and dropped the connection: the mail's fault, so a mail
+        // that always makes the server hang up uses up its attempts.
+        let mock = Mock::start(Reply::Hangup).await;
+        let f = fx(&mock.base_url);
+        let first = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        let second = f.mail("<2@x>", "c@d.com", "y", Some("y"));
+        assert_eq!(f.run().await, 0);
+        assert_eq!(mock.connections(), 1);
+        let mut attempts = vec![f.entry(first), f.entry(second)];
+        attempts.sort();
+        assert_eq!(attempts, vec![Some(0), Some(1)]);
     }
 
     #[tokio::test]
@@ -1070,28 +1117,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unreachable_endpoint_is_asked_again_on_the_next_wake_not_at_once() {
+    async fn the_worker_records_a_hang_up_and_does_not_ask_again_at_once() {
         let mock = Mock::start(Reply::Hangup).await;
         let f = fx(&mock.base_url);
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
         let (svc, wake, _) = f.worker();
-        let connections = |n: usize| {
-            let mock = &mock;
-            tokio::time::timeout(Duration::from_secs(10), async move {
-                while mock.connections() < n {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-        };
-        connections(1).await.expect("the model was asked");
-        // The pass stopped and the loop waits: no second request without a wake.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while f.entry(id) != Some(1) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the hang-up cost the mail an attempt");
+        assert_eq!(mock.connections(), 1);
+        // The entry backs off: neither the loop nor a wake asks again at once.
+        wake.send_modify(|n| *n += 1);
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(mock.connections(), 1);
-        wake.send_modify(|n| *n += 1);
-        connections(2).await.expect("asked again after the wake");
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(mock.connections(), 2);
-        assert_eq!(f.entry(id), Some(0));
+        assert_eq!(f.entry(id), Some(1));
         tokio::time::timeout(Duration::from_secs(5), svc.shutdown())
             .await
             .expect("shutdown returns");
