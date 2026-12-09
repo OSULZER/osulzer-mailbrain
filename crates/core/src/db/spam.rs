@@ -4,7 +4,7 @@
 use rusqlite::{params, Connection};
 
 use crate::db::folders::{self, FolderRole};
-use crate::db::queue::STAGE_SPAM;
+use crate::db::queue::{MAX_ATTEMPTS, STAGE_SPAM};
 use crate::Result;
 
 fn norm(addr: &str) -> String {
@@ -146,15 +146,15 @@ pub fn is_known_sender(c: &Connection, account_id: i64, addr: &str) -> Result<bo
     Ok(false)
 }
 
-/// The `spam` queue entries (any attempts) of mails located in a folder of the account: mails
-/// the filter has not judged yet.
+/// The `spam` queue entries with attempts left of mails located in a folder of the account:
+/// mails the filter has not judged yet and will still try.
 pub fn waiting(c: &Connection, account_id: i64) -> Result<u32> {
     Ok(c.query_row(
         "SELECT COUNT(*) FROM index_queue q
-         WHERE q.stage = ?2 AND q.object_type = 'message' AND EXISTS (
+         WHERE q.stage = ?2 AND q.object_type = 'message' AND q.attempts < ?3 AND EXISTS (
            SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
            WHERE l.message_id = q.object_id AND f.account_id = ?1)",
-        params![account_id, STAGE_SPAM],
+        params![account_id, STAGE_SPAM, MAX_ATTEMPTS],
         |r| r.get(0),
     )?)
 }
@@ -365,7 +365,7 @@ mod tests {
                 "INSERT INTO message_locations (message_id, folder_id, uid) VALUES (?1, ?2, 9)",
                 params![both, archive],
             )?;
-            // Out of attempts: still waiting.
+            // Runs out of attempts below.
             let failed = add_msg(c, "k2", 1, inbox, 2);
             // Only a text stage entry: not counted.
             let text_only = add_msg(c, "k3", 1, inbox, 3);
@@ -374,10 +374,14 @@ mod tests {
                 queue::enqueue(c, "message", m, STAGE_SPAM)?;
             }
             queue::enqueue(c, "message", text_only, queue::STAGE_TEXT)?;
-            for _ in 0..queue::MAX_ATTEMPTS {
+            for _ in 0..queue::MAX_ATTEMPTS - 1 {
                 queue::fail(c, "message", failed, STAGE_SPAM, "x", 1)?;
             }
+            // One attempt left: still waiting.
             assert_eq!(waiting(c, a)?, 2);
+            // Out of attempts: never tried again, so no longer waiting.
+            queue::fail(c, "message", failed, STAGE_SPAM, "x", 1)?;
+            assert_eq!(waiting(c, a)?, 1);
             assert_eq!(waiting(c, b)?, 1);
             Ok(())
         })

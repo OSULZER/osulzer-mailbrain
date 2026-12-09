@@ -37,8 +37,12 @@ use crate::{Db, Error, Result};
 pub const PASS_LIMIT: u32 = 20;
 /// The worker also wakes this often without a signal (entries that backed off become due).
 pub const WAKE_EVERY: Duration = Duration::from_secs(60);
-/// One verdict may take this long (a local model may have to load first).
-const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
+/// One verdict may take this long (a local model may have to load first); short in tests.
+const CHAT_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(3)
+} else {
+    Duration::from_secs(120)
+};
 const OBJECT: &str = "message";
 /// Error text of an entry whose check failed in the app: never carries mail content.
 const CHECK_FAILED: &str = "spam check failed";
@@ -335,9 +339,11 @@ async fn handle(
     };
     let judged = match answer {
         Ok(answer) => parse(&answer),
-        // The endpoint is down, not the mail at fault: no attempt is used up, the entry is
-        // tried again on a later wake (the loop waits after a stopped pass).
-        Err(LlmError::Unreachable | LlmError::Timeout) => return Ok(Handled::Stop),
+        // The endpoint cannot be reached at all, not the mail at fault: no attempt is used up,
+        // the entry is tried again on a later wake (the loop waits after a stopped pass). A
+        // timeout counts against the mail below, so a mail that always times out cannot block
+        // the ones behind it.
+        Err(LlmError::Unreachable) => return Ok(Handled::Stop),
         Err(e) => {
             let err = e.to_string();
             write(db, move |c| fail(c, id, &err)).await?;
@@ -1045,6 +1051,22 @@ mod tests {
         assert_eq!(f.entry(id), Some(0));
         assert!(f.in_inbox(id));
         assert!(f.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_model_timeout_counts_against_the_mail_and_stops_the_pass() {
+        // The endpoint is there but never answers: the mail uses up an attempt, so a mail
+        // that always times out cannot block the ones behind it for ever.
+        let mock = Mock::start(Reply::Never).await;
+        let f = fx(&mock.base_url);
+        let first = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        let second = f.mail("<2@x>", "c@d.com", "y", Some("y"));
+        assert_eq!(f.run().await, 0);
+        assert_eq!(mock.connections(), 1);
+        let mut attempts = vec![f.entry(first), f.entry(second)];
+        attempts.sort();
+        assert_eq!(attempts, vec![Some(0), Some(1)]);
+        assert!(f.in_inbox(first) && f.in_inbox(second));
     }
 
     #[tokio::test]

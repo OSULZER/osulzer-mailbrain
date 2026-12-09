@@ -27,7 +27,7 @@ pub struct SpamSettings {
     pub junk_is_inbox: bool,
     /// The global sound switch.
     pub sound: bool,
-    /// Mails of the account still queued for the check (any attempts); many of them while the
+    /// Mails of the account still queued for the check (with attempts left); many of them while the
     /// filter is on hint at an endpoint that cannot be reached.
     pub waiting: u32,
 }

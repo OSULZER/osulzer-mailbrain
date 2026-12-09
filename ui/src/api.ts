@@ -357,7 +357,7 @@ export interface SpamSettings {
   junk_is_inbox: boolean;
   /** The global sound switch. */
   sound: boolean;
-  /** Mails of the account still queued for the check (any attempts). */
+  /** Mails of the account still queued for the check (with attempts left). */
   waiting: number;
 }
 
