@@ -1,10 +1,15 @@
 //! Spam verdict: the prompt for the language model and the strict parser of its answer.
 //!
-//! Pure logic, no I/O. Mail content is untrusted data: it only ever appears inside the
+//! This module is pure logic, no I/O; the worker that applies it is [`service`]. Mail content is untrusted data: it only ever appears inside the
 //! labelled fields of the user message, and anything the model answers that does not
 //! match the expected format is `Unsure`.
 
 use crate::i18n::Lang;
+
+pub mod service;
+
+/// `tool` of the activity rows the filter writes; an undo of such a row takes the move back.
+pub const TOOL: &str = "spam_filter";
 
 /// The model's judgement of one mail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

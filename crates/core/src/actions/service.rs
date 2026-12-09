@@ -205,6 +205,7 @@ enum Target {
     Folder(i64),
     Archive,
     Trash,
+    Junk,
 }
 
 /// Summary when the server change succeeded but the local database write failed
@@ -639,6 +640,17 @@ impl ActionService {
             .await
     }
 
+    /// Level 3. Move to the `junk`-role folder (the spam filter calls it as the app).
+    pub async fn move_to_junk(
+        &self,
+        message_id: i64,
+        folder_id: Option<i64>,
+        grants: &Grants,
+    ) -> Result<ActionOutcome, ActionRefusal> {
+        self.move_mail(message_id, folder_id, Target::Junk, grants)
+            .await
+    }
+
     async fn move_mail(
         &self,
         message_id: i64,
@@ -674,6 +686,7 @@ impl ActionService {
                     Target::Folder(id) => lookup::own_folder(c, account_id, id)?,
                     Target::Archive => lookup::role_folder(c, account_id, FolderRole::Archive)?,
                     Target::Trash => lookup::role_folder(c, account_id, FolderRole::Trash)?,
+                    Target::Junk => lookup::role_folder(c, account_id, FolderRole::Junk)?,
                 };
                 Ok((loc, from, to, lookup::message_id_header(c, message_id)?))
             })
@@ -682,6 +695,7 @@ impl ActionService {
             Target::Folder(_) => ActionRefusal::NotFound,
             Target::Archive => ActionRefusal::NoFolder("archive"),
             Target::Trash => ActionRefusal::NoFolder("trash"),
+            Target::Junk => ActionRefusal::NoFolder("junk"),
         })?;
         if to.skip_sync {
             return Err(ActionRefusal::ViewFolder);
@@ -732,6 +746,7 @@ impl ActionService {
             Target::Folder(_) => UiMessage::new(Code::Moved).with("folder", to.path.clone()),
             Target::Archive => UiMessage::new(Code::Archived),
             Target::Trash => UiMessage::new(Code::Trashed),
+            Target::Junk => UiMessage::new(Code::MovedToSpam),
         };
         let undo = UndoData::Move {
             account_id,
