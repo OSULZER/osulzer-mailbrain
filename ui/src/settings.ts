@@ -82,11 +82,6 @@ export function mountSettings(
     if (accounts) apply(accounts);
   }
 
-  /** The accounts the language model page asks about the spam filter: the listed ones, else a fresh list. */
-  async function llmAccountIds(): Promise<number[]> {
-    return (accounts ?? await api.getStatus()).map((a) => a.account_id);
-  }
-
   /** The root of an app-wide page, created on first use. */
   function appPage(id: AppPageId): HTMLElement {
     let page = appPages.get(id);
@@ -96,7 +91,7 @@ export function mountSettings(
         : id === 'updates' ? createUpdateSettings()
         : id === 'attachments' ? createAttachmentSettings()
         : id === 'instructions' ? createInstructionsSettings()
-        : createLlmSettings(llmAccountIds);
+        : createLlmSettings();
       appPages.set(id, page);
     }
     return page.root;
@@ -147,6 +142,7 @@ export function mountSettings(
     const page = isAppPage(selectedPage)
       ? appPage(selectedPage) : manageRoot;
     content.append(page);
+    if (isAppPage(selectedPage)) appPages.get(selectedPage)?.shown?.();
     shown = { key: selectedPage, dispose: () => {} };
   }
 

@@ -11,7 +11,12 @@ import { countedTextArea, field, parseIntInRange, section, submitButton, textInp
 type AttForm = 'limit' | 'dir' | 'cache';
 
 /** An app-wide settings page: one persistent element, so drafts survive a page switch. */
-export interface SettingsPage { root: HTMLElement; dispose(): void }
+export interface SettingsPage {
+  root: HTMLElement;
+  dispose(): void;
+  /** Runs each time the cached page is shown again. */
+  shown?(): void;
+}
 
 /** Anhänge: loads on its own when created and does not depend on an account. */
 export function createAttachmentSettings(): SettingsPage {

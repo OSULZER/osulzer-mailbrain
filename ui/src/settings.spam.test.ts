@@ -281,3 +281,62 @@ test('the spam texts have German and English entries without dashes', async () =
     expect(en[k], k).not.toMatch(/[–—]/);
   }
 });
+
+test('language model page: the notice follows a filter switched on meanwhile on the spam page', async () => {
+  const acc = { account_id: 7, address: 'a@b.at', sync_state: 'idle' } as AccountStatus;
+  vi.mocked(api.getStatus).mockResolvedValue([acc]);
+  vi.mocked(api.getLlmSettings).mockResolvedValue(llm());
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: false, endpoint_private: false }));
+  const panel = document.createElement('div');
+  document.body.append(panel);
+  const s = mountSettings(panel);
+  await settle();
+  panel.querySelector<HTMLElement>('#set-nav-llm')!.click();
+  await settle();
+  await settle();
+  expect(llmNotice(panel)).toBe(false);
+
+  panel.querySelector<HTMLElement>('#set-nav-7-spam')!.click();
+  await settle();
+  vi.mocked(api.setSpamFilter).mockResolvedValue(spam({ enabled: true, endpoint_private: false }));
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: true, endpoint_private: false }));
+  toggle(filterSwitch(panel));
+  await settle();
+
+  panel.querySelector<HTMLElement>('#set-nav-llm')!.click();
+  await settle();
+  await settle();
+  expect(llmNotice(panel)).toBe(true);
+  s.dispose();
+});
+
+test('language model page: one failing account does not hide the notice of another', async () => {
+  vi.mocked(api.getLlmSettings).mockResolvedValue(llm());
+  vi.mocked(api.getSpamSettings).mockImplementation(async (id) => {
+    if (id === 7) throw 'Datenbankfehler.';
+    return spam({ enabled: true });
+  });
+  const root = await openLlm([7, 8]);
+  expect(llmNotice(root)).toBe(true);
+});
+
+test('language model page: when no account can be asked, a public endpoint shows the notice', async () => {
+  vi.mocked(api.getLlmSettings).mockResolvedValue(llm());
+  vi.mocked(api.getSpamSettings).mockRejectedValue('Datenbankfehler.');
+  let root = await openLlm([7, 8]);
+  expect(llmNotice(root)).toBe(true);
+
+  document.body.replaceChildren();
+  const page = createLlmSettings(async () => { throw 'Datenbankfehler.'; });
+  document.body.append(page.root);
+  await settle();
+  await settle();
+  root = page.root;
+  expect(llmNotice(root)).toBe(true);
+});
+
+test('language model page: no accounts, no notice', async () => {
+  vi.mocked(api.getLlmSettings).mockResolvedValue(llm());
+  const root = await openLlm([]);
+  expect(llmNotice(root)).toBe(false);
+});

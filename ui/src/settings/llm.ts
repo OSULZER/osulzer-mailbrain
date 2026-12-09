@@ -39,6 +39,8 @@ export function createLlmSettings(accountIds: () => Promise<number[]> = allAccou
   const spamNotice = el('p', 'warning spam-notice', t('llm.spam_notice'));
   spamNotice.hidden = true;
   let spamCheck = 0;
+  /** The saved endpoint is set and not private. */
+  let savedPublic = false;
   // The model is typed, or picked from the list „Modelle laden“ brings; the text field stays
   // the value that is saved.
   const model = textInput();
@@ -126,26 +128,29 @@ export function createLlmSettings(accountIds: () => Promise<number[]> = allAccou
       if (!touched.has(noThinking)) noThinking.checked = s.no_thinking;
     }
     warning.hidden = s.is_private || !s.base_url;
-    void checkSpamNotice(!s.is_private && !!s.base_url);
+    savedPublic = !s.is_private && !!s.base_url;
+    void checkSpamNotice();
   }
 
   /**
    * Shows the spam notice for a saved endpoint that is not private when the filter is on for any
-   * account. Only then are the accounts asked; a failed question leaves the notice hidden.
+   * account. Only then are the accounts asked. A privacy warning must not fail silent: when no
+   * account could be asked at all, the notice shows.
    */
-  async function checkSpamNotice(isPublic: boolean): Promise<void> {
+  async function checkSpamNotice(): Promise<void> {
     const mine = ++spamCheck;
-    if (!isPublic) {
+    if (!savedPublic) {
       spamNotice.hidden = true;
       return;
     }
-    let on = false;
+    let on: boolean;
     try {
       const ids = await accountIds();
-      const all = await Promise.all(ids.map((id) => api.getSpamSettings(id)));
-      on = all.some((s) => s.enabled);
+      const answers = await Promise.allSettled(ids.map((id) => api.getSpamSettings(id)));
+      const known = answers.flatMap((a) => (a.status === 'fulfilled' ? [a.value] : []));
+      on = known.some((s) => s.enabled) || (ids.length > 0 && known.length === 0);
     } catch {
-      // Without an answer nothing is claimed.
+      on = true;
     }
     if (!disposed && mine === spamCheck) spamNotice.hidden = !on;
   }
@@ -296,5 +301,12 @@ export function createLlmSettings(accountIds: () => Promise<number[]> = allAccou
     }
   })();
 
-  return { root, dispose() { disposed = true; } };
+  return {
+    root,
+    dispose() { disposed = true; },
+    // The filter may have been switched on another page meanwhile.
+    shown() {
+      if (loaded && !disposed) void checkSpamNotice();
+    },
+  };
 }
