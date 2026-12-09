@@ -48,11 +48,29 @@ they plausibly subscribed to. When in doubt, answer UNSURE.";
 /// Characters of the mail text sent to the model.
 pub const TEXT_CHARS: usize = 2000;
 
-/// One header value on a single line: control characters (newlines included) become spaces.
+/// Unicode line and paragraph separators: they break a line like a newline.
+fn is_line_break(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Bidi embedding, override and isolate controls: they reorder the text that follows.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// One header value on a single line: control characters (newlines included) and line
+/// separators become spaces, bidi controls are removed.
 fn one_line(s: &str) -> String {
     let flat: String = s
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !is_bidi_control(*c))
+        .map(|c| {
+            if c.is_control() || is_line_break(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     flat.trim().to_string()
 }
@@ -110,7 +128,7 @@ pub fn parse(answer: &str) -> Judged {
         .next()
         .unwrap_or("")
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !is_line_break(*c) && !is_bidi_control(*c))
         .take(REASON_CHARS)
         .collect();
     Judged {
@@ -181,6 +199,34 @@ mod tests {
         assert_eq!(j.verdict, Verdict::NotSpam);
         assert_eq!(j.reason, "finereason[31m");
         assert!(!j.reason.chars().any(char::is_control));
+    }
+
+    #[test]
+    fn reason_loses_line_separators_and_bidi_controls() {
+        let j = parse(
+            "SPAM\na\u{2028}b\u{2029}c\u{202A}d\u{202B}e\u{202C}f\u{202D}g\u{202E}h\
+             \u{2066}i\u{2067}j\u{2068}k\u{2069}l",
+        );
+        assert_eq!(j.verdict, Verdict::Spam);
+        assert_eq!(j.reason, "abcdefghijkl");
+    }
+
+    #[test]
+    fn header_fields_lose_line_separators_and_bidi_controls() {
+        let m = user_message(
+            Some("Ev\u{202E}e\u{2066}"),
+            "eve\u{2069}@x.org",
+            Some("Hi\u{2028}there\u{2029}you\u{202A}\u{202B}\u{202C}\u{202D}\u{2067}\u{2068}"),
+            None,
+            Lang::En,
+        );
+        assert!(m.contains("From: Eve <eve@x.org>\n"), "{m:?}");
+        assert!(m.contains("Subject: Hi there you\n"), "{m:?}");
+        for c in [
+            '\u{2028}', '\u{2029}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}',
+        ] {
+            assert!(!m.contains(c), "{c:?}");
+        }
     }
 
     #[test]

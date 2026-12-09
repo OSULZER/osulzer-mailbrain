@@ -477,6 +477,9 @@ pub mod mock {
         },
         /// Reads the request and never answers.
         Never,
+        /// Reads the request and closes the connection without an answer (the client sees
+        /// an unreachable endpoint).
+        Hangup,
         /// Answers with a chat completion after a pause.
         ChatAfter { content: String, pause: Duration },
     }
@@ -598,6 +601,7 @@ pub mod mock {
         match reply {
             Reply::ChatAfter { .. } => unreachable!(),
             Reply::Never => tokio::time::sleep(Duration::from_secs(3600)).await,
+            Reply::Hangup => drop(stream),
             Reply::Canned {
                 status,
                 content_type,

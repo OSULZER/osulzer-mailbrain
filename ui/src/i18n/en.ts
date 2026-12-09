@@ -440,6 +440,7 @@ export const en: Record<Key, string> = {
   'spam.junk_missing': 'This mailbox has no spam folder. Please choose one on the “Folders” page; until then the filter moves nothing.',
   'spam.junk_is_inbox': 'The inbox is chosen as the spam folder. Please choose another one on the “Folders” page; until then the filter moves nothing.',
   'spam.go_to_folders': 'Go to “Folders”',
+  'spam.waiting': '{n:n} {n|mail is|mails are} waiting to be checked. Is the language model reachable?',
   'spam.what': 'Only new mail in the inbox that arrives after the filter was turned on is checked. Older mail, mail already read or answered and mail from known senders (addresses you have written to) is not checked. Attachments are never sent.',
   'spam.what_move': 'Only what the model takes for spam is moved. Every move is listed under “Activity” and can be taken back there with “Not spam” for seven days.',
   'spam.sound': 'Play a sound when the filter moves mail (applies to all mailboxes)',

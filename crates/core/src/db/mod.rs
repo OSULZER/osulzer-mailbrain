@@ -1010,6 +1010,49 @@ mod tests {
     }
 
     #[test]
+    fn version_21_database_keeps_its_folder_role_overrides_and_accepts_junk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailbrain.sqlite");
+        db_at_version(&path, 21);
+        assert_eq!(schema_version_of(&path), "21");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO folder_role_overrides (account_id, role, folder_path)
+                   VALUES (1, 'sent', 'Gesendet'), (1, 'archive', 'Ablage');",
+            )
+            .unwrap();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(schema_version_of(&path), "22");
+        let rows = |db: &Db| -> Vec<(String, String)> {
+            db.read(|c| {
+                Ok(c.prepare(
+                    "SELECT role, folder_path FROM folder_role_overrides
+                     WHERE account_id = 1 ORDER BY role",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<std::result::Result<_, _>>()?)
+            })
+            .unwrap()
+        };
+        let pair = |r: &str, p: &str| (r.to_string(), p.to_string());
+        assert_eq!(
+            rows(&db),
+            vec![pair("archive", "Ablage"), pair("sent", "Gesendet")]
+        );
+        db.write(|c| folders::set_role_override(c, 1, folders::FolderRole::Junk, Some("Spam")))
+            .unwrap();
+        assert_eq!(
+            rows(&db),
+            vec![
+                pair("archive", "Ablage"),
+                pair("junk", "Spam"),
+                pair("sent", "Gesendet")
+            ]
+        );
+    }
+
+    #[test]
     fn version_19_database_gets_an_empty_agent_keyword() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mailbrain.sqlite");

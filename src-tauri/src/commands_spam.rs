@@ -27,6 +27,9 @@ pub struct SpamSettings {
     pub junk_is_inbox: bool,
     /// The global sound switch.
     pub sound: bool,
+    /// Mails of the account still queued for the check (any attempts); many of them while the
+    /// filter is on hint at an endpoint that cannot be reached.
+    pub waiting: u32,
 }
 
 /// Mails the filter moved for one account since the given time and that were not taken back.
@@ -50,6 +53,7 @@ pub(crate) fn read_spam_settings(db: &Db, account_id: i64) -> Result<SpamSetting
             junk_is_inbox: matches!((&junk, &inbox), (Some(j), Some(i)) if j.id == i.id),
             junk_folder: junk.map(|f| f.path),
             sound: settings::get_spam_sound(c)?,
+            waiting: spam::waiting(c, account_id)?,
         })
     })
     .map_err(|e| user_error(&e))
@@ -246,6 +250,37 @@ mod tests {
             (s.junk_folder.as_deref(), s.junk_is_inbox),
             (Some("INBOX"), true)
         );
+    }
+
+    #[test]
+    fn settings_count_the_mails_waiting_for_the_check() {
+        use mailbrain_core::db::queue;
+        let db = Db::open_in_memory().unwrap();
+        let a = account(&db, "a@firma.at");
+        let b = account(&db, "b@firma.at");
+        assert_eq!(read_spam_settings(&db, a).unwrap().waiting, 0);
+        db.write(|c| {
+            let fa = folders::upsert(c, a, "INBOX", Some(FolderRole::Inbox))?;
+            let fb = folders::upsert(c, b, "INBOX", Some(FolderRole::Inbox))?;
+            for (key, folder) in [("k1", fa), ("k2", fa), ("k3", fb)] {
+                c.execute(
+                    "INSERT INTO messages (message_key, created_at) VALUES (?1, 1)",
+                    [key],
+                )?;
+                let id = c.last_insert_rowid();
+                c.execute(
+                    "INSERT INTO message_locations (message_id, folder_id, uid) VALUES (?1, ?2, ?1)",
+                    [id, folder],
+                )?;
+                queue::enqueue(c, "message", id, queue::STAGE_SPAM)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(read_spam_settings(&db, a).unwrap().waiting, 2);
+        assert_eq!(read_spam_settings(&db, b).unwrap().waiting, 1);
+        let json = serde_json::to_value(read_spam_settings(&db, a).unwrap()).unwrap();
+        assert_eq!(json["waiting"], 2);
     }
 
     #[test]

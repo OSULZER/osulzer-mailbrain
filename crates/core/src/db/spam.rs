@@ -97,14 +97,8 @@ fn take_back(c: &Connection, where_clause: &str, p: impl rusqlite::Params + Copy
     Ok(())
 }
 
-pub fn take_back_by_header(c: &Connection, account_id: i64, message_id_header: &str) -> Result<()> {
-    take_back(
-        c,
-        "account_id = ?1 AND message_id_header = ?2",
-        params![account_id, message_id_header],
-    )
-}
-
+/// The user's "Not spam" on the filter's activity row: the only way a sender is learnt (a
+/// Message-ID seen again proves nothing, anyone can reuse it).
 pub fn take_back_by_activity(c: &Connection, activity_id: i64) -> Result<()> {
     take_back(c, "activity_id = ?1", params![activity_id])
 }
@@ -150,6 +144,19 @@ pub fn is_known_sender(c: &Connection, account_id: i64, addr: &str) -> Result<bo
         }
     }
     Ok(false)
+}
+
+/// The `spam` queue entries (any attempts) of mails located in a folder of the account: mails
+/// the filter has not judged yet.
+pub fn waiting(c: &Connection, account_id: i64) -> Result<u32> {
+    Ok(c.query_row(
+        "SELECT COUNT(*) FROM index_queue q
+         WHERE q.stage = ?2 AND q.object_type = 'message' AND EXISTS (
+           SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+           WHERE l.message_id = q.object_id AND f.account_id = ?1)",
+        params![account_id, STAGE_SPAM],
+        |r| r.get(0),
+    )?)
 }
 
 /// Per account, the number of moves with `ts >= since` that were not taken back.
@@ -268,17 +275,15 @@ mod tests {
             record_move(c, &mv(a, "<1@x>", "One@Bad.com", 10, 5))?;
             record_move(c, &mv(a, "<2@x>", "two@bad.com", 10, 6))?;
             assert!(!is_known_sender(c, a, "one@bad.com")?);
-            take_back_by_header(c, a, "<1@x>")?;
-            take_back_by_activity(c, 6)?;
+            take_back_by_activity(c, 5)?;
             assert!(is_known_sender(c, a, " ONE@bad.com")?);
-            assert!(is_known_sender(c, a, "two@bad.com")?);
+            assert!(!is_known_sender(c, a, "two@bad.com")?);
             assert!(!is_known_sender(c, b, "one@bad.com")?);
-            let n: i64 = c.query_row(
-                "SELECT COUNT(*) FROM spam_moves WHERE taken_back = 1",
-                [],
-                |r| r.get(0),
-            )?;
-            assert_eq!(n, 2);
+            let back: Vec<i64> = c
+                .prepare("SELECT activity_id FROM spam_moves WHERE taken_back = 1")?
+                .query_map([], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?;
+            assert_eq!(back, vec![5]);
             Ok(())
         })
         .unwrap();
@@ -291,7 +296,7 @@ mod tests {
         db.write(|c| {
             record_move(c, &mv(a, "<1@x>", "", 10, 5))?;
             record_move(c, &mv(a, "<2@x>", "  ", 10, 6))?;
-            take_back_by_header(c, a, "<1@x>")?;
+            take_back_by_activity(c, 5)?;
             take_back_by_activity(c, 6)?;
             let learnt: i64 =
                 c.query_row("SELECT COUNT(*) FROM spam_known_senders", [], |r| r.get(0))?;
@@ -340,6 +345,40 @@ mod tests {
             assert!(is_known_sender(c, a, "CC@good.de")?);
             assert!(!is_known_sender(c, a, "stranger@bad.com")?);
             assert!(!is_known_sender(c, a, "inboxonly@good.de")?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn waiting_counts_the_spam_entries_of_the_accounts_mails() {
+        let db = Db::open_in_memory().unwrap();
+        let (a, b) = two_accounts(&db);
+        db.write(|c| {
+            let inbox = folders::upsert(c, a, "INBOX", None)?;
+            let archive = folders::upsert(c, a, "Archiv", None)?;
+            let other = folders::upsert(c, b, "INBOX", None)?;
+            assert_eq!(waiting(c, a)?, 0);
+            // In two folders of the account: counted once.
+            let both = add_msg(c, "k1", 1, inbox, 1);
+            c.execute(
+                "INSERT INTO message_locations (message_id, folder_id, uid) VALUES (?1, ?2, 9)",
+                params![both, archive],
+            )?;
+            // Out of attempts: still waiting.
+            let failed = add_msg(c, "k2", 1, inbox, 2);
+            // Only a text stage entry: not counted.
+            let text_only = add_msg(c, "k3", 1, inbox, 3);
+            let elsewhere = add_msg(c, "k4", 1, other, 1);
+            for m in [both, failed, elsewhere] {
+                queue::enqueue(c, "message", m, STAGE_SPAM)?;
+            }
+            queue::enqueue(c, "message", text_only, queue::STAGE_TEXT)?;
+            for _ in 0..queue::MAX_ATTEMPTS {
+                queue::fail(c, "message", failed, STAGE_SPAM, "x", 1)?;
+            }
+            assert_eq!(waiting(c, a)?, 2);
+            assert_eq!(waiting(c, b)?, 1);
             Ok(())
         })
         .unwrap();

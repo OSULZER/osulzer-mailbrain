@@ -22,7 +22,8 @@ function lineWithLink(text: string, linkText: string, id: string, open: () => vo
 
 /**
  * The account page „Spam-Filter“: the switch of this account, the junk folder in use, the notice
- * for an endpoint that is not private, what is checked, and the sound switch (for all accounts).
+ * for an endpoint that is not private, the mails still waiting for the check, what is checked, and
+ * the sound switch (for all accounts).
  * Its own mount like the style page, since its state is not part of the account settings.
  * Returns the dispose function.
  */
@@ -61,6 +62,7 @@ export function mountSpamSettings(
     } else if (!s.endpoint_private) {
       sec.append(el('p', 'warning', t('spam.notice')));
     }
+    if (s.enabled && s.waiting > 0) sec.append(el('p', 'muted', t('spam.waiting', { n: s.waiting })));
     const problem = junkProblem(s);
     sec.append(problem === null
       ? el('p', 'muted', t('spam.junk_folder', { path: s.junk_folder ?? '' }))

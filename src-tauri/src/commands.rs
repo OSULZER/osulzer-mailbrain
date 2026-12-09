@@ -73,16 +73,16 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// MCP server first (no new calls), then the index service and the spam filter, then the
-    /// sync loops.
+    /// MCP server first (no new calls), then the spam filter (it may be recording a move), then
+    /// the index service, then the sync loops.
     pub async fn shutdown(&self) {
         let mcp = self.mcp.lock().unwrap_or_else(|e| e.into_inner()).take();
         let all = async {
             if let Some(server) = mcp {
                 server.shutdown().await;
             }
-            self.index.shutdown().await;
             self.spam.shutdown().await;
+            self.index.shutdown().await;
             self.supervisor.shutdown().await;
         };
         let _ = tokio::time::timeout(SHUTDOWN_LIMIT, all).await;

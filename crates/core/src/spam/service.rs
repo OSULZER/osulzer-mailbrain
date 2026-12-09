@@ -3,8 +3,9 @@
 //! (`Grants::Unrestricted`), writes one activity row per move with the model's reason and the
 //! undo data, and remembers the move so a mail taken back is never judged again.
 //!
-//! Nothing here logs. An entry's error text is a fixed text or the endpoint's error kind,
-//! never mail content or the API key.
+//! The only log line is a fixed warning on stderr when a done move could not be recorded; it
+//! names the message id, nothing else. An entry's error text is a fixed text or the endpoint's
+//! error kind. Neither ever carries mail content or the API key.
 
 use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
@@ -18,7 +19,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::{parse, user_message, Verdict, SYSTEM_PROMPT, TOOL};
+use super::{one_line, parse, user_message, Verdict, SYSTEM_PROMPT, TOOL};
 use crate::access::Grants;
 use crate::actions::lookup::{self, Location};
 use crate::actions::service::{ActionOutcome, ActionService};
@@ -27,7 +28,7 @@ use crate::db::folders::{self, FolderRole};
 use crate::db::queue::{self, MAX_ATTEMPTS, STAGE_SPAM, STAGE_TEXT};
 use crate::db::{settings, spam};
 use crate::i18n::{system_lang, Lang};
-use crate::llm::{self, Endpoint};
+use crate::llm::{self, Endpoint, LlmError};
 use crate::secrets::{SecretStore, LLM_API_KEY};
 use crate::util::unix_now;
 use crate::{Db, Error, Result};
@@ -174,8 +175,9 @@ fn decide(c: &Connection, id: i64) -> Result<Next> {
     let account_id = loc.account_id;
     if let Some(h) = header.as_deref() {
         if spam::moved_before(c, account_id, h)? {
-            // Taken out of the junk folder elsewhere: never judged again, sender known.
-            spam::take_back_by_header(c, account_id, h)?;
+            // Taken out of the junk folder elsewhere: never judged again. Nothing is learnt
+            // from it, since anyone can reuse a Message-ID; senders become known only through
+            // "Not spam" in the app.
             return complete(c, id);
         }
     }
@@ -213,6 +215,16 @@ fn still_there(c: &Connection, id: i64, m: &Candidate) -> Result<bool> {
     }))
 }
 
+/// Longest subject and sender kept in the activity row, in characters: together with the
+/// reason they stay well below `activity::PARAMS_MAX`, so the stored JSON is never cut.
+const SUBJECT_CHARS: usize = 300;
+const FROM_CHARS: usize = 320;
+
+/// The value on one line, cut to `max` characters.
+fn shown(s: &str, max: usize) -> String {
+    one_line(s).chars().take(max).collect()
+}
+
 /// The activity row, the move record and the completed entry, in one transaction.
 fn record(c: &Connection, id: i64, m: &Candidate, reason: &str, o: &ActionOutcome) -> Result<()> {
     let now = unix_now();
@@ -227,8 +239,8 @@ fn record(c: &Connection, id: i64, m: &Candidate, reason: &str, o: &ActionOutcom
             account_id: Some(o.account_id),
             message_id: Some(id),
             params: &json!({
-                "from": m.from_addr,
-                "subject": m.subject,
+                "from": shown(&m.from_addr, FROM_CHARS),
+                "subject": m.subject.as_deref().map(|s| shown(s, SUBJECT_CHARS)),
                 "reason": reason,
             }),
             ok: true,
@@ -323,6 +335,9 @@ async fn handle(
     };
     let judged = match answer {
         Ok(answer) => parse(&answer),
+        // The endpoint is down, not the mail at fault: no attempt is used up, the entry is
+        // tried again on a later wake (the loop waits after a stopped pass).
+        Err(LlmError::Unreachable | LlmError::Timeout) => return Ok(Handled::Stop),
         Err(e) => {
             let err = e.to_string();
             write(db, move |c| fail(c, id, &err)).await?;
@@ -963,7 +978,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_mail_moved_before_is_not_judged_and_its_sender_becomes_known() {
+    async fn a_mail_moved_before_is_not_judged_and_teaches_nothing() {
+        // The same Message-ID again: a mail rescued with another mail program, or a spammer
+        // reusing the ID. Either way it is left alone, but its sender is not learnt.
         let mock = Mock::start(Reply::chat("SPAM\nx")).await;
         let f = fx(&mock.base_url);
         f.db.write(|c| {
@@ -979,13 +996,83 @@ mod tests {
             )
         })
         .unwrap();
-        assert!(!f.known("back@bad.com"));
         let id = f.mail("<back@x>", "back@bad.com", "x", Some("x"));
         assert_eq!(f.run().await, 0);
         assert!(mock.requests().is_empty());
         assert_eq!(f.entry(id), None);
-        assert!(f.known("back@bad.com"));
         assert!(f.in_inbox(id));
+        assert!(!f.known("back@bad.com"));
+        assert_eq!(
+            f.count("SELECT COUNT(*) FROM spam_moves WHERE taken_back = 1"),
+            0
+        );
+        assert_eq!(f.count("SELECT COUNT(*) FROM spam_known_senders"), 0);
+        // A later mail of that sender with a new Message-ID is judged as usual.
+        f.mail("<new@x>", "back@bad.com", "y", Some("y"));
+        assert_eq!(f.run().await, 1);
+        assert_eq!(mock.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_long_subject_keeps_the_activity_row_readable() {
+        let mock = Mock::start(Reply::chat("SPAM\nZu lang.")).await;
+        let f = fx(&mock.base_url);
+        let from = format!("{}@spam.com", "a".repeat(400));
+        f.mail("<long@x>", &from, &"ü".repeat(5000), Some("x"));
+        assert_eq!(f.run().await, 1);
+        let rows = f.activity();
+        let params: serde_json::Value =
+            serde_json::from_str(&rows[0].5).expect("params_json is valid JSON");
+        let subject = params["subject"].as_str().unwrap();
+        assert_eq!(subject, "ü".repeat(300));
+        let from = params["from"].as_str().unwrap();
+        assert_eq!(from, "a".repeat(320));
+        assert_eq!(params["reason"], "Zu lang.");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_endpoint_costs_no_attempt() {
+        let mock = Mock::start(Reply::Hangup).await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        let mut now = unix_now();
+        for _ in 0..MAX_ATTEMPTS + 2 {
+            assert_eq!(f.run_at(now).await, 0);
+            now += 10_000_000;
+        }
+        // Asked on every pass: the mail is still due, its entry untouched.
+        assert_eq!(mock.connections(), MAX_ATTEMPTS as usize + 2);
+        assert_eq!(f.entry(id), Some(0));
+        assert!(f.in_inbox(id));
+        assert!(f.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_endpoint_is_asked_again_on_the_next_wake_not_at_once() {
+        let mock = Mock::start(Reply::Hangup).await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        let (svc, wake, _) = f.worker();
+        let connections = |n: usize| {
+            let mock = &mock;
+            tokio::time::timeout(Duration::from_secs(10), async move {
+                while mock.connections() < n {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+        };
+        connections(1).await.expect("the model was asked");
+        // The pass stopped and the loop waits: no second request without a wake.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(mock.connections(), 1);
+        wake.send_modify(|n| *n += 1);
+        connections(2).await.expect("asked again after the wake");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(mock.connections(), 2);
+        assert_eq!(f.entry(id), Some(0));
+        tokio::time::timeout(Duration::from_secs(5), svc.shutdown())
+            .await
+            .expect("shutdown returns");
     }
 
     #[tokio::test]

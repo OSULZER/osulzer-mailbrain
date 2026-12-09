@@ -357,6 +357,8 @@ export interface SpamSettings {
   junk_is_inbox: boolean;
   /** The global sound switch. */
   sound: boolean;
+  /** Mails of the account still queued for the check (any attempts). */
+  waiting: number;
 }
 
 /** Mirrors `SpamCount`: mails the filter moved for one account today and that were not taken back. */

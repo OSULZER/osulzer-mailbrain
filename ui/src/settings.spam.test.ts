@@ -24,7 +24,7 @@ const { setLanguage } = await import('./i18n');
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 const spam = (over: Partial<SpamSettings> = {}): SpamSettings => ({
-  enabled: false, endpoint_set: true, endpoint_private: true, junk_folder: 'INBOX.Spam', junk_is_inbox: false, sound: false, ...over,
+  enabled: false, endpoint_set: true, endpoint_private: true, junk_folder: 'INBOX.Spam', junk_is_inbox: false, sound: false, waiting: 0, ...over,
 });
 
 const llm = (over: Partial<LlmSettings> = {}): LlmSettings => ({
@@ -103,7 +103,7 @@ test('a refused switch goes back and shows the error in the section alert', asyn
   toggle(filterSwitch(root));
   await settle();
   expect(filterSwitch(root).checked).toBe(false);
-  expect(alerts(root)).toEqual(['Der Spamfilter braucht einen Endpunkt und ein Modell: bitte zuerst unter „Sprachmodell“ einrichten.']);
+  expect(alerts(root)).toEqual(['Der Spam-Filter braucht einen Endpunkt und ein Modell: bitte zuerst unter „Sprachmodell“ einrichten.']);
 });
 
 test('the notice appears only for an endpoint that is not private', async () => {
@@ -200,6 +200,23 @@ test('the page is reached through the settings menu, and its links open the othe
   s.dispose();
 });
 
+test('a filter that is on with mails still waiting asks whether the language model is reachable', async () => {
+  let { root } = await open(spam({ enabled: true, waiting: 3 }));
+  const line = [...root.querySelectorAll<HTMLElement>('p.muted')].find((p) => p.textContent!.includes('warten'));
+  expect(line?.textContent).toBe('3 Mails warten auf die Prüfung. Ist das Sprachmodell erreichbar?');
+  document.body.replaceChildren();
+  ({ root } = await open(spam({ enabled: true, waiting: 1 })));
+  expect(root.textContent).toContain('1 Mail wartet auf die Prüfung. Ist das Sprachmodell erreichbar?');
+});
+
+test('no waiting line without waiting mails or with the filter off', async () => {
+  let { root } = await open(spam({ enabled: true, waiting: 0 }));
+  expect(root.textContent).not.toContain('Ist das Sprachmodell erreichbar?');
+  document.body.replaceChildren();
+  ({ root } = await open(spam({ enabled: false, waiting: 4 })));
+  expect(root.textContent).not.toContain('Ist das Sprachmodell erreichbar?');
+});
+
 test('the account page is English', async () => {
   setLanguage('en');
   const { root } = await open(spam({ endpoint_private: false, junk_folder: null }));
@@ -208,6 +225,15 @@ test('the account page is English', async () => {
   expect(root.textContent).toContain('Note: the endpoint is not on your own network. The sender, subject and start of the text of newly arriving mail are sent to this service.');
   expect(root.textContent).toContain('This mailbox has no spam folder. Please choose one on the “Folders” page; until then the filter moves nothing.');
   expect(soundSwitch(root).textContent).toBe('Play a sound when the filter moves mail (applies to all mailboxes)');
+});
+
+test('the waiting line is English', async () => {
+  setLanguage('en');
+  let { root } = await open(spam({ enabled: true, waiting: 1200 }));
+  expect(root.textContent).toContain('1,200 mails are waiting to be checked. Is the language model reachable?');
+  document.body.replaceChildren();
+  ({ root } = await open(spam({ enabled: true, waiting: 1 })));
+  expect(root.textContent).toContain('1 mail is waiting to be checked. Is the language model reachable?');
 });
 
 // --- the language model page ---
