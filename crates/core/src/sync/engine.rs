@@ -1868,7 +1868,10 @@ mod tests {
     #[test]
     fn store_headers_does_not_queue_a_known_mail_again() {
         let h = header(2, "<2@x>");
-        let db = store_in_inbox(&[(&[h.clone()], false), (&[h], true)]);
+        let db = store_in_inbox(&[
+            (std::slice::from_ref(&h), false),
+            (std::slice::from_ref(&h), true),
+        ]);
         assert_eq!(count(&db, SPAM_QUEUED), 0);
     }
 
