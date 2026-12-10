@@ -1,8 +1,9 @@
 -- Several language model servers (name, URL, keyring entry), one server and model per task
 -- (writing style, spam decision), the spam score threshold per mailbox and the list of the
 -- latest ratings. The single endpoint of the meta table becomes "Server 1".
+-- AUTOINCREMENT: an id (and with it the keyring name llm-server-<id>) is never given out twice.
 CREATE TABLE llm_servers (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   base_url TEXT NOT NULL,
   key_ref TEXT NOT NULL UNIQUE,
@@ -31,7 +32,7 @@ CREATE TABLE spam_ratings (
 );
 CREATE INDEX spam_ratings_account ON spam_ratings(account_id, id);
 
--- 'llm-endpoint' is the keyring name of the former single endpoint (secrets::LLM_API_KEY).
+-- 'llm-endpoint' is the keyring name of the former single endpoint.
 INSERT INTO llm_servers (name, base_url, key_ref, created_at)
   SELECT 'Server 1', value, 'llm-endpoint', CAST(strftime('%s', 'now') AS INTEGER)
   FROM meta WHERE key = 'llm.base_url' AND value <> '';

@@ -2,6 +2,7 @@
 //! Errors are `UiMessage`s.
 
 use mailbrain_core::db::folders::{self, FolderRole};
+use mailbrain_core::db::llm_servers::{self, Task};
 use mailbrain_core::db::{accounts, settings, spam};
 use mailbrain_core::i18n::message::{Code, UiMessage};
 use mailbrain_core::{llm, Db, Error};
@@ -10,17 +11,21 @@ use tauri::State;
 
 use super::{blocking_msg, user_error, AppState};
 
-/// Marker the write closure returns through `Error::Invalid`.
+/// Markers the write closures return through `Error::Invalid`.
 const NO_ENDPOINT: &str = "no endpoint";
+const THRESHOLD_RANGE: &str = "threshold out of range";
 
 /// What the spam filter settings of one account show.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct SpamSettings {
     pub enabled: bool,
-    /// An endpoint and a model are set (the filter can be switched on).
+    /// The spam task has a server and a model (the filter can be switched on).
     pub endpoint_set: bool,
-    /// The endpoint is on a private host (`llm::is_private_host`): mail content stays local.
+    /// The spam task's server is on a private host (`llm::is_private_host`): mail content stays
+    /// local.
     pub endpoint_private: bool,
+    /// Score from which the filter moves a mail of the account (50 to 100).
+    pub threshold: u8,
     /// Path of the account's junk folder; `None`: there is none and the filter moves nothing.
     pub junk_folder: Option<String>,
     /// The junk folder is the inbox itself (a wrong choice): the filter moves nothing.
@@ -42,14 +47,16 @@ pub struct SpamCount {
 pub(crate) fn read_spam_settings(db: &Db, account_id: i64) -> Result<SpamSettings, UiMessage> {
     db.read(|c| {
         accounts::get(c, account_id)?;
-        let base_url = settings::get_llm_base_url(c)?;
-        let model = settings::get_llm_model(c)?;
+        let endpoint = llm_servers::endpoint_for(c, Task::Spam)?;
         let junk = folders::role_folder(c, account_id, FolderRole::Junk)?.map(|(f, _)| f);
         let inbox = folders::role_folder(c, account_id, FolderRole::Inbox)?.map(|(f, _)| f);
         Ok(SpamSettings {
             enabled: spam::enabled(c, account_id)?,
-            endpoint_set: base_url.is_some() && model.is_some(),
-            endpoint_private: base_url.as_deref().is_some_and(llm::is_private_host),
+            endpoint_set: endpoint.is_some(),
+            endpoint_private: endpoint
+                .as_ref()
+                .is_some_and(|e| llm::is_private_host(&e.base_url)),
+            threshold: spam::threshold(c, account_id)?,
             junk_is_inbox: matches!((&junk, &inbox), (Some(j), Some(i)) if j.id == i.id),
             junk_folder: junk.map(|f| f.path),
             sound: settings::get_spam_sound(c)?,
@@ -59,7 +66,7 @@ pub(crate) fn read_spam_settings(db: &Db, account_id: i64) -> Result<SpamSetting
     .map_err(|e| user_error(&e))
 }
 
-/// Switches the filter of an account; switching on needs an endpoint and a model.
+/// Switches the filter of an account; switching on needs a server and a model for the spam task.
 pub(crate) fn apply_spam_filter(
     db: &Db,
     account_id: i64,
@@ -67,9 +74,7 @@ pub(crate) fn apply_spam_filter(
 ) -> Result<SpamSettings, UiMessage> {
     db.write(|tx| {
         accounts::get(tx, account_id)?;
-        if on
-            && (settings::get_llm_base_url(tx)?.is_none() || settings::get_llm_model(tx)?.is_none())
-        {
+        if on && llm_servers::assignment(tx, Task::Spam)?.is_none() {
             return Err(Error::Invalid(NO_ENDPOINT.into()));
         }
         spam::set_enabled(tx, account_id, on)
@@ -79,6 +84,37 @@ pub(crate) fn apply_spam_filter(
         other => user_error(&other),
     })?;
     read_spam_settings(db, account_id)
+}
+
+/// Sets the score from which the filter moves a mail of the account.
+pub(crate) fn apply_spam_threshold(
+    db: &Db,
+    account_id: i64,
+    value: u32,
+) -> Result<SpamSettings, UiMessage> {
+    db.write(|tx| {
+        accounts::get(tx, account_id)?;
+        match u8::try_from(value) {
+            Ok(v) => spam::set_threshold(tx, account_id, v),
+            Err(_) => Err(Error::Invalid(THRESHOLD_RANGE.into())),
+        }
+    })
+    .map_err(|e| match e {
+        Error::Invalid(_) => UiMessage::new(Code::SpamThresholdRange)
+            .with("min", *spam::THRESHOLD_RANGE.start())
+            .with("max", *spam::THRESHOLD_RANGE.end()),
+        other => user_error(&other),
+    })?;
+    read_spam_settings(db, account_id)
+}
+
+/// The mailbox's latest ratings, newest first.
+pub(crate) fn read_spam_ratings(db: &Db, account_id: i64) -> Result<Vec<spam::Rating>, UiMessage> {
+    db.read(|c| {
+        accounts::get(c, account_id)?;
+        spam::ratings(c, account_id)
+    })
+    .map_err(|e| user_error(&e))
 }
 
 pub(crate) fn apply_spam_sound(db: &Db, on: bool) -> Result<(), UiMessage> {
@@ -118,7 +154,7 @@ pub async fn get_spam_settings(
     blocking_msg(move || read_spam_settings(&db, account_id)).await
 }
 
-/// Refused with `SpamNoEndpoint` when switching on without an endpoint and a model.
+/// Refused with `SpamNoEndpoint` when switching on while the spam task has no server and model.
 #[tauri::command]
 pub async fn set_spam_filter(
     account_id: i64,
@@ -127,6 +163,26 @@ pub async fn set_spam_filter(
 ) -> Result<SpamSettings, UiMessage> {
     let db = state.db.clone();
     blocking_msg(move || apply_spam_filter(&db, account_id, on)).await
+}
+
+/// `value` from 50 to 100, else refused with `SpamThresholdRange`.
+#[tauri::command]
+pub async fn set_spam_threshold(
+    account_id: i64,
+    value: u32,
+    state: State<'_, AppState>,
+) -> Result<SpamSettings, UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || apply_spam_threshold(&db, account_id, value)).await
+}
+
+#[tauri::command]
+pub async fn get_spam_ratings(
+    account_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<spam::Rating>, UiMessage> {
+    let db = state.db.clone();
+    blocking_msg(move || read_spam_ratings(&db, account_id)).await
 }
 
 #[tauri::command]
@@ -149,7 +205,8 @@ pub async fn get_spam_today(
 mod tests {
     use mailbrain_core::db::accounts::{self, ImapSecurity, NewAccount};
     use mailbrain_core::db::folders::{self, FolderRole};
-    use mailbrain_core::db::{settings, spam};
+    use mailbrain_core::db::llm_servers::{self, Assignment, Task};
+    use mailbrain_core::db::spam;
     use mailbrain_core::i18n::message::{Code, UiMessage};
     use mailbrain_core::Db;
 
@@ -167,10 +224,26 @@ mod tests {
         db.write(|tx| accounts::insert(tx, &new, 1)).unwrap()
     }
 
-    fn set_endpoint(db: &Db, base_url: &str) {
+    fn add_server_named(db: &Db, name: &str, base_url: &str) -> i64 {
+        db.write(|c| Ok(llm_servers::add(c, name, base_url, 1)?.id))
+            .unwrap()
+    }
+
+    fn add_server(db: &Db, base_url: &str) -> i64 {
+        add_server_named(db, "Server", base_url)
+    }
+
+    fn assign(db: &Db, task: Task, server_id: i64, model: &str) {
         db.write(|c| {
-            settings::set_llm_base_url(c, Some(base_url))?;
-            settings::set_llm_model(c, Some("model-x"))
+            llm_servers::assign(
+                c,
+                task,
+                Some(&Assignment {
+                    server_id,
+                    model: model.into(),
+                    no_thinking: false,
+                }),
+            )
         })
         .unwrap();
     }
@@ -182,19 +255,23 @@ mod tests {
         let refused = UiMessage::new(Code::SpamNoEndpoint);
         assert_eq!(apply_spam_filter(&db, a, true).unwrap_err(), refused);
         assert!(!read_spam_settings(&db, a).unwrap().enabled);
-        // An address without a model is not enough.
-        db.write(|c| settings::set_llm_base_url(c, Some("http://localhost:1234/v1")))
-            .unwrap();
+        // A server without an assignment is not enough, nor is the style task.
+        let server = add_server(&db, "http://localhost:1234/v1");
+        assert_eq!(apply_spam_filter(&db, a, true).unwrap_err(), refused);
+        assign(&db, Task::Style, server, "m");
         assert_eq!(apply_spam_filter(&db, a, true).unwrap_err(), refused);
         assert!(!db.read(|c| spam::enabled(c, a)).unwrap());
 
-        set_endpoint(&db, "http://localhost:1234/v1");
+        assign(&db, Task::Spam, server, "model-x");
         let s = apply_spam_filter(&db, a, true).unwrap();
         assert!(s.enabled && s.endpoint_set);
         assert!(db.read(|c| spam::enabled(c, a)).unwrap());
 
-        // Switching off works without an endpoint.
-        db.write(|c| settings::set_llm_model(c, None)).unwrap();
+        // Clearing the task while the filter is on is allowed: it waits; switching off works.
+        db.write(|c| llm_servers::assign(c, Task::Spam, None))
+            .unwrap();
+        let s = read_spam_settings(&db, a).unwrap();
+        assert!(s.enabled && !s.endpoint_set);
         let s = apply_spam_filter(&db, a, false).unwrap();
         assert!(!s.enabled && !s.endpoint_set);
 
@@ -215,13 +292,92 @@ mod tests {
         let s = read_spam_settings(&db, a).unwrap();
         assert!(!s.endpoint_set && !s.endpoint_private && !s.enabled && !s.sound);
 
-        set_endpoint(&db, "https://api.example.com/v1");
+        let public = add_server(&db, "https://api.example.com/v1");
+        let local = add_server_named(&db, "Local", "http://localhost:1234/v1");
+        // The spam server decides, whatever the style task uses.
+        assign(&db, Task::Spam, public, "m");
+        assign(&db, Task::Style, local, "m");
         let s = read_spam_settings(&db, a).unwrap();
         assert!(s.endpoint_set && !s.endpoint_private);
 
-        set_endpoint(&db, "http://localhost:1234/v1");
+        assign(&db, Task::Spam, local, "m");
+        assign(&db, Task::Style, public, "m");
         let s = read_spam_settings(&db, a).unwrap();
         assert!(s.endpoint_set && s.endpoint_private);
+    }
+
+    #[test]
+    fn threshold_round_trips_and_refuses_values_out_of_range() {
+        let db = Db::open_in_memory().unwrap();
+        let a = account(&db, "a@firma.at");
+        let b = account(&db, "b@firma.at");
+        assert_eq!(read_spam_settings(&db, a).unwrap().threshold, 80);
+        assert_eq!(apply_spam_threshold(&db, a, 65).unwrap().threshold, 65);
+        assert_eq!(read_spam_settings(&db, a).unwrap().threshold, 65);
+        assert_eq!(read_spam_settings(&db, b).unwrap().threshold, 80);
+        for ok in [50, 100] {
+            assert_eq!(
+                apply_spam_threshold(&db, a, ok).unwrap().threshold,
+                ok as u8
+            );
+        }
+        let refused = UiMessage::new(Code::SpamThresholdRange)
+            .with("min", 50)
+            .with("max", 100);
+        for bad in [0, 45, 101, 300, 70_000] {
+            assert_eq!(
+                apply_spam_threshold(&db, a, bad).unwrap_err(),
+                refused,
+                "{bad}"
+            );
+        }
+        assert_eq!(read_spam_settings(&db, a).unwrap().threshold, 100);
+        assert_eq!(
+            apply_spam_threshold(&db, 999, 70).unwrap_err(),
+            UiMessage::new(Code::NotFound)
+        );
+        let json = serde_json::to_value(read_spam_settings(&db, a).unwrap()).unwrap();
+        assert_eq!(json["threshold"], 100);
+    }
+
+    #[test]
+    fn ratings_come_back_newest_first_for_the_account() {
+        let db = Db::open_in_memory().unwrap();
+        let a = account(&db, "a@firma.at");
+        let b = account(&db, "b@firma.at");
+        assert!(read_spam_ratings(&db, a).unwrap().is_empty());
+        db.write(|c| {
+            for (acc, ts, from, score) in [
+                (a, 10, "one@x.at", Some(20)),
+                (b, 11, "other@x.at", Some(99)),
+                (a, 12, "two@x.at", None),
+                (a, 13, "three@x.at", Some(95)),
+            ] {
+                spam::add_rating(
+                    c,
+                    &spam::NewRating {
+                        account_id: acc,
+                        ts,
+                        from_addr: from,
+                        subject: Some("s"),
+                        score,
+                        reason: "",
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let froms: Vec<String> = read_spam_ratings(&db, a)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.from_addr)
+            .collect();
+        assert_eq!(froms, ["three@x.at", "two@x.at", "one@x.at"]);
+        assert_eq!(
+            read_spam_ratings(&db, 999).unwrap_err(),
+            UiMessage::new(Code::NotFound)
+        );
     }
 
     #[test]

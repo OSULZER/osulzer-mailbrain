@@ -486,6 +486,8 @@ pub fn run() {
             commands::settings_commands::account::mark_all_processed,
             commands::spam_commands::get_spam_settings,
             commands::spam_commands::set_spam_filter,
+            commands::spam_commands::set_spam_threshold,
+            commands::spam_commands::get_spam_ratings,
             commands::spam_commands::set_spam_sound,
             commands::spam_commands::get_spam_today,
             commands::style_commands::get_style_settings,
@@ -493,11 +495,16 @@ pub fn run() {
             commands::style_commands::save_style_guide_text,
             commands::style_commands::reset_style_guide_edit,
             commands::style_commands::generate_style_guides,
-            commands::style_commands::get_llm_settings,
-            commands::style_commands::set_llm_settings,
-            commands::style_commands::set_llm_api_key,
-            commands::style_commands::list_llm_models,
-            commands::style_commands::test_llm_endpoint,
+            commands::llm_commands::list_llm_servers,
+            commands::llm_commands::add_llm_server,
+            commands::llm_commands::update_llm_server,
+            commands::llm_commands::set_llm_server_key,
+            commands::llm_commands::remove_llm_server,
+            commands::llm_commands::list_llm_server_models,
+            commands::llm_commands::test_llm_server,
+            commands::llm_commands::get_llm_tasks,
+            commands::llm_commands::set_llm_task,
+            commands::llm_commands::set_style_char_budget,
             updates::get_update_status,
             updates::check_for_update,
             updates::set_update_check,
@@ -540,13 +547,42 @@ mod tests {
             .filter(|s| !s.is_empty())
             .map(|path| path.rsplit("::").next().unwrap())
             .collect();
-        for spam in [
+        for command in [
             "get_spam_settings",
             "set_spam_filter",
             "set_spam_sound",
             "get_spam_today",
+            "set_spam_threshold",
+            "get_spam_ratings",
+            "list_llm_servers",
+            "add_llm_server",
+            "update_llm_server",
+            "set_llm_server_key",
+            "remove_llm_server",
+            "list_llm_server_models",
+            "test_llm_server",
+            "get_llm_tasks",
+            "set_llm_task",
+            "set_style_char_budget",
         ] {
-            assert!(names.contains(&spam), "{spam} is not registered");
+            assert!(names.contains(&command), "{command} is not registered");
+        }
+        for removed in [
+            "get_llm_settings",
+            "set_llm_settings",
+            "set_llm_api_key",
+            "list_llm_models",
+            "test_llm_endpoint",
+        ] {
+            assert!(!names.contains(&removed), "{removed} is still registered");
+            assert!(
+                !build.contains(&format!("\"{removed}\"")),
+                "{removed} is still in build.rs"
+            );
+            assert!(
+                !caps.contains(&format!("\"allow-{}\"", removed.replace('_', "-"))),
+                "{removed} is still allowed"
+            );
         }
         let mut missing = Vec::new();
         for name in names {

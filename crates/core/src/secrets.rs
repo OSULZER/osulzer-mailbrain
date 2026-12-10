@@ -17,9 +17,6 @@ pub trait SecretStore: Send + Sync {
     fn delete_secret(&self, name: &str) -> Result<()>;
 }
 
-/// Name of the API key of the LLM endpoint.
-pub const LLM_API_KEY: &str = "llm-endpoint";
-
 /// Keyring service of the release build. Existing passwords and agent keys live under it, so it
 /// never changes.
 pub const RELEASE_SERVICE: &str = "at.osulzer.mailbrain";
@@ -178,17 +175,17 @@ mod tests {
     #[test]
     fn memory_store_named_secret_roundtrip() {
         let store = MemoryStore::default();
-        assert_eq!(store.get_secret(LLM_API_KEY).unwrap(), None);
-        store.set_secret(LLM_API_KEY, "sk-1").unwrap();
+        assert_eq!(store.get_secret("llm-server-1").unwrap(), None);
+        store.set_secret("llm-server-1", "sk-1").unwrap();
         store.set_password(1, "pw").unwrap();
         assert_eq!(
-            store.get_secret(LLM_API_KEY).unwrap().as_deref(),
+            store.get_secret("llm-server-1").unwrap().as_deref(),
             Some("sk-1")
         );
         assert_eq!(store.get_password(1).unwrap().as_deref(), Some("pw"));
-        store.delete_secret(LLM_API_KEY).unwrap();
-        assert_eq!(store.get_secret(LLM_API_KEY).unwrap(), None);
-        store.delete_secret(LLM_API_KEY).unwrap();
+        store.delete_secret("llm-server-1").unwrap();
+        assert_eq!(store.get_secret("llm-server-1").unwrap(), None);
+        store.delete_secret("llm-server-1").unwrap();
     }
 
     #[test]

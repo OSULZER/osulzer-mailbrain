@@ -8,6 +8,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::{Error, Result};
 
 pub const NAME_MAX_CHARS: usize = 60;
+/// Message of the `Error::Invalid` for a name another server already has.
+pub const NAME_TAKEN: &str = "server name already used";
 
 /// What a model is asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +108,7 @@ fn checked_name(c: &Connection, name: &str, own_id: i64) -> Result<String> {
         |r| r.get(0),
     )?;
     if taken {
-        return Err(Error::Invalid("server name already used".to_string()));
+        return Err(Error::Invalid(NAME_TAKEN.to_string()));
     }
     Ok(name.to_string())
 }
@@ -252,6 +254,20 @@ mod tests {
             // keeping the own name (even in another case) is allowed
             update(c, a.id, "LOCAL 2", "http://a2/v1")?;
             assert!(matches!(update(c, 999, "x", "u"), Err(Error::NotFound)));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn ids_and_key_names_are_never_reused() {
+        let db = Db::open_in_memory().unwrap();
+        db.write(|c| {
+            let a = add(c, "A", "http://a", 1)?;
+            assert!(remove(c, a.id)?.is_ok());
+            let b = add(c, "B", "http://b", 1)?;
+            assert_ne!(a.id, b.id);
+            assert_ne!(a.key_ref, b.key_ref);
             Ok(())
         })
         .unwrap();

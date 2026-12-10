@@ -34,6 +34,8 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::events;
 
+#[path = "commands_llm.rs"]
+pub mod llm_commands;
 #[path = "commands_settings/mod.rs"]
 pub mod settings_commands;
 #[path = "commands_spam.rs"]
