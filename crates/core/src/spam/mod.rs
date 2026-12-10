@@ -201,7 +201,9 @@ pub fn parse(answer: &str) -> Judged {
     if let Some(after) = rest.strip_prefix("<think>") {
         match after.split_once("</think>") {
             Some((_, tail)) => rest = tail,
-            None => return none(answer),
+            // Still thinking when the answer ended: that is reasoning shaped by the mail, not
+            // a reason.
+            None => return none(""),
         }
     }
     let mut lines = rest.lines().map(str::trim).filter(|l| !l.is_empty());
@@ -331,6 +333,9 @@ mod tests {
         assert_eq!(parse(&"ö".repeat(500)).reason.chars().count(), 200);
         // The text after a finished think block is what counts.
         assert_eq!(parse("<think>hmm</think>\nNo idea").reason, "No idea");
+        // An unfinished think block is reasoning, never a reason.
+        let j = parse("<think>blah blah");
+        assert_eq!((j.score, j.reason.as_str()), (None, ""));
     }
 
     #[test]

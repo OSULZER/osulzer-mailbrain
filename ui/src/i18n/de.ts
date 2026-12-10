@@ -116,7 +116,7 @@ export const de = {
   'msg.generate_too_few_one': 'Zu wenige Mails dieser Art ({found} gefunden), 1 Mail noch nicht indiziert',
   'msg.generate_too_few_many': 'Zu wenige Mails dieser Art ({found} gefunden), {not_indexed} Mails noch nicht indiziert',
   'msg.generate_db': 'Datenbankfehler: {detail}',
-  'msg.generate_no_endpoint': 'Kein Dienst eingerichtet. Bitte Adresse und Modell in den Einstellungen eintragen.',
+  'msg.generate_no_endpoint': 'Kein Dienst eingerichtet. Bitte unter Einstellungen → Sprachmodelle einen Server und ein Modell für den Schreibstil wählen.',
   'msg.generate_too_long': 'Die erzeugte Anleitung ist zu lang (mehr als {max:n} Zeichen).',
   'msg.llm_invalid_url': 'Die Adresse des Dienstes ist ungültig.',
   'msg.llm_unreachable': 'Der Dienst ist nicht erreichbar.',

@@ -118,7 +118,7 @@ export const en: Record<Key, string> = {
   'msg.generate_too_few_one': 'Too few emails of this kind ({found} found), 1 email not indexed yet',
   'msg.generate_too_few_many': 'Too few emails of this kind ({found} found), {not_indexed} emails not indexed yet',
   'msg.generate_db': 'Database error: {detail}',
-  'msg.generate_no_endpoint': 'No service set up. Please enter the address and model in the settings.',
+  'msg.generate_no_endpoint': 'No service set up. Please choose a server and a model for “Writing style” under Settings → Language models.',
   'msg.generate_too_long': 'The generated guide is too long (more than {max:n} characters).',
   'msg.llm_invalid_url': "The service's address is invalid.",
   'msg.llm_unreachable': 'The service cannot be reached.',

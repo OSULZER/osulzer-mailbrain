@@ -17,8 +17,8 @@ export interface Ratings {
 /**
  * The list „Letzte Bewertungen“ of a mailbox: what the spam model rated, newest first as the
  * backend delivers it (it keeps 100). A row at or above the threshold is marked, and says so
- * when its mail was not moved. It loads when created and again when the filter moved a mail of
- * this mailbox or the activity log changed. All mail-derived text goes in as text.
+ * when its mail was not moved. It loads when created (the page is shown) and again when the
+ * filter wrote a rating (`spam-rated`) or moved a mail (`spam-moved`) of this mailbox. All mail-derived text goes in as text.
  */
 export function createRatings(accountId: number): Ratings {
   let disposed = false;
