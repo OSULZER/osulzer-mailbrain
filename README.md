@@ -174,10 +174,12 @@ on update.
   keyring.
 - The embedding model runs locally. Only the model download itself goes to the internet (Hugging
   Face), apart from your mail servers and the update check on GitHub.
-- Mail text leaves your computer only in two cases: excerpts of sent mail go to the language-model
-  server you configure when you generate a writing style (a local LM Studio or Ollama keeps them on
-  your machine; the page warns when the service is not in your network), and an agent you connect
-  receives what it reads.
+- Mail text leaves your computer only in three cases: excerpts of sent mail go to the language-model
+  server you choose when you generate a writing style (a local LM Studio or Ollama keeps them on
+  your machine; the page warns when the service is not in your network); with the spam filter on,
+  the sender, the subject and about the first 2,000 characters of the text of every new inbox mail go
+  to the server you chose for the spam decision (again, a server in your own network keeps them on
+  your machine, and the page warns otherwise); and an agent you connect receives what it reads.
 - The MCP server listens on `127.0.0.1` only and refuses every request without a valid access key.
 
 ## System requirements

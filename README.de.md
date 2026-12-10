@@ -186,9 +186,12 @@ Update als erster Server übernommen.
   Schlüsselbund des Systems.
 - Das Embedding-Modell läuft lokal. Ins Internet geht neben deinen Mailservern und der Update-Prüfung
   bei GitHub nur der Download des Modells (Hugging Face).
-- Mailtext verlässt deinen Rechner nur in zwei Fällen: Beim Erzeugen eines Schreibstils gehen Auszüge
-  der gesendeten Mails an den Sprachmodell-Server, den du einträgst (ein lokales LM Studio oder Ollama
-  behält sie auf deinem Rechner; liegt der Dienst nicht in deinem Netz, warnt die Seite), und ein
+- Mailtext verlässt deinen Rechner nur in drei Fällen: Beim Erzeugen eines Schreibstils gehen Auszüge
+  der gesendeten Mails an den Sprachmodell-Server, den du wählst (ein lokales LM Studio oder Ollama
+  behält sie auf deinem Rechner; liegt der Dienst nicht in deinem Netz, warnt die Seite); bei
+  eingeschaltetem Spam-Filter gehen Absender, Betreff und etwa die ersten 2.000 Zeichen des Textes
+  jeder neuen Mail im Posteingang an den Server, den du für die Spam-Entscheidung gewählt hast
+  (auch hier behält ihn ein Server in deinem Netz auf deinem Rechner, sonst warnt die Seite); und ein
   Agent, den du verbindest, bekommt, was er liest.
 - Der MCP-Server lauscht nur auf `127.0.0.1` und weist jede Anfrage ohne gültigen Zugangsschlüssel ab.
 
