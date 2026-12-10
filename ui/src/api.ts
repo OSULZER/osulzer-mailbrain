@@ -553,6 +553,9 @@ export const api = {
   /** The spam filter moved a mail; the payload is the bare account id. */
   onSpamMoved: (cb: (accountId: number) => void): Promise<() => void> =>
     listen<number>('spam-moved', (e) => cb(e.payload)),
+  /** The spam filter wrote a rating, moved or not; the payload is the bare account id. */
+  onSpamRated: (cb: (accountId: number) => void): Promise<() => void> =>
+    listen<number>('spam-rated', (e) => cb(e.payload)),
 };
 
 /** A translatable message from the backend; `params` is omitted when empty. */

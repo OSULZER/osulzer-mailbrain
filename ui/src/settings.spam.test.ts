@@ -10,7 +10,7 @@ vi.mock('./api', async (importOriginal) => {
       ...real.api,
       getStatus: m(), getAccountSettings: m(), getAccountAccess: m(),
       getSpamSettings: m(), setSpamFilter: m(), setSpamSound: m(),
-      getSpamRatings: m(), setSpamThreshold: m(), onSpamMoved: m(), onActivity: m(),
+      getSpamRatings: m(), setSpamThreshold: m(), onSpamMoved: m(), onSpamRated: m(), onActivity: m(),
     },
   };
 });
@@ -37,7 +37,7 @@ beforeEach(() => {
   vi.mocked(api.getSpamSettings).mockResolvedValue(spam());
   vi.mocked(api.getSpamRatings).mockResolvedValue([]);
   vi.mocked(api.onSpamMoved).mockResolvedValue(() => {});
-  vi.mocked(api.onActivity).mockResolvedValue(() => {});
+  vi.mocked(api.onSpamRated).mockResolvedValue(() => {});
 });
 afterEach(() => setLanguage('de'));
 

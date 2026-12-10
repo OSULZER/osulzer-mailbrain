@@ -9,7 +9,7 @@ vi.mock('./api', async (importOriginal) => {
     api: {
       ...real.api,
       getSpamSettings: m(), setSpamFilter: m(), setSpamSound: m(), setSpamThreshold: m(), getSpamRatings: m(),
-      onSpamMoved: m(), onActivity: m(),
+      onSpamMoved: m(), onSpamRated: m(), onActivity: m(),
     },
   };
 });
@@ -30,7 +30,7 @@ const rating = (over: Partial<SpamRating> = {}): SpamRating => ({
 });
 
 let moved: (accountId: number) => void;
-let activity: () => void;
+let rated: (accountId: number) => void;
 let offs: () => void;
 
 beforeEach(() => {
@@ -38,7 +38,7 @@ beforeEach(() => {
   document.body.replaceChildren();
   offs = vi.fn<() => void>();
   vi.mocked(api.onSpamMoved).mockImplementation((cb) => { moved = cb; return Promise.resolve(offs); });
-  vi.mocked(api.onActivity).mockImplementation((cb) => { activity = cb; return Promise.resolve(offs); });
+  vi.mocked(api.onSpamRated).mockImplementation((cb) => { rated = cb; return Promise.resolve(offs); });
   vi.mocked(api.getSpamSettings).mockResolvedValue(spam());
   vi.mocked(api.getSpamRatings).mockResolvedValue([]);
 });
@@ -181,18 +181,26 @@ test('the list is refreshed when the filter moved a mail of this mailbox, not of
   expect(items(root)).toHaveLength(1);
 });
 
-test('the list is refreshed on the activity event', async () => {
+test('the list is refreshed when a rating of this mailbox was written, also one that moved nothing', async () => {
   const { root } = await open();
   vi.mocked(api.getSpamRatings).mockResolvedValue([rating({ reason: 'Neu.' })]);
-  activity();
+  rated(8);
+  await settle();
+  expect(items(root)).toHaveLength(0);
+  rated(7);
   await settle();
   expect(items(root)).toHaveLength(1);
+});
+
+test('the general activity event no longer reloads the list', async () => {
+  await open();
+  expect(api.onActivity).not.toHaveBeenCalled();
 });
 
 test('a refresh keeps the old rows when it fails and shows the error', async () => {
   const { root } = await open(spam(), [rating()]);
   vi.mocked(api.getSpamRatings).mockRejectedValue('Datenbankfehler.');
-  activity();
+  rated(7);
   await settle();
   expect(items(root)).toHaveLength(1);
   expect(alerts(root)).toEqual(['Datenbankfehler.']);
@@ -202,9 +210,9 @@ test('an older answer does not replace a newer one', async () => {
   const { root } = await open();
   let first!: (r: SpamRating[]) => void;
   vi.mocked(api.getSpamRatings).mockImplementationOnce(() => new Promise((r) => { first = r; }));
-  activity();
+  rated(7);
   vi.mocked(api.getSpamRatings).mockResolvedValue([rating({ id: 2 }), rating({ id: 1 })]);
-  activity();
+  rated(7);
   await settle();
   first([rating({ id: 5 })]);
   await settle();

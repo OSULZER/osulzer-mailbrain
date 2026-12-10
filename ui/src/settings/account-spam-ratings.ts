@@ -74,7 +74,9 @@ export function createRatings(accountId: number): Ratings {
   const offMoved = subscribe(api.onSpamMoved((id) => {
     if (id === accountId) void refresh();
   }));
-  const offActivity = subscribe(api.onActivity(() => void refresh()));
+  const offRated = subscribe(api.onSpamRated((id) => {
+    if (id === accountId) void refresh();
+  }));
 
   return {
     root: sec,
@@ -85,7 +87,7 @@ export function createRatings(accountId: number): Ratings {
     dispose() {
       disposed = true;
       offMoved();
-      offActivity();
+      offRated();
     },
   };
 }
