@@ -208,11 +208,16 @@ test('"Schlüssel entfernen" exists only with a key and clears it', async () => 
   expect(row(root, 1).textContent).toContain('Kein Schlüssel');
 });
 
+const removeConfirmed = async (root: HTMLElement, id: number) => {
+  btn(row(root, id), 'Entfernen').click();
+  btn(row(root, id), 'Entfernen').click();
+  await settle();
+};
+
 test('removing a server removes its row', async () => {
   vi.mocked(api.removeLlmServer).mockResolvedValue(undefined);
   const { root } = await open();
-  btn(row(root, 1), 'Entfernen').click();
-  await settle();
+  await removeConfirmed(root, 1);
   expect(api.removeLlmServer).toHaveBeenCalledWith(1);
   expect(row(root, 1)).toBeNull();
 });
@@ -221,8 +226,7 @@ test('a refused removal says which tasks use the server, in words, from used_by'
   vi.mocked(api.listLlmServers).mockResolvedValue([server({ used_by: ['style', 'spam'] })]);
   vi.mocked(api.removeLlmServer).mockRejectedValue({ code: 'llm_server_in_use', params: { tasks: 'style, spam' } });
   const { root } = await open();
-  btn(row(root, 1), 'Entfernen').click();
-  await settle();
+  await removeConfirmed(root, 1);
   expect(api.removeLlmServer).toHaveBeenCalledWith(1);
   expect(row(root, 1)).not.toBeNull();
   expect(alerts(root)).toEqual([
@@ -230,12 +234,31 @@ test('a refused removal says which tasks use the server, in words, from used_by'
   ]);
 });
 
-test('a removal where only the key could not be deleted shows that message', async () => {
+test('a removal where only the key could not be deleted drops the row and keeps the message', async () => {
   vi.mocked(api.removeLlmServer).mockRejectedValue({ code: 'llm_key_delete_failed' });
   const { root } = await open();
-  btn(row(root, 1), 'Entfernen').click();
+  // The server is gone although the call failed: the list must say so.
+  vi.mocked(api.listLlmServers).mockResolvedValue([]);
+  await removeConfirmed(root, 1);
   await settle();
+  expect(row(root, 1)).toBeNull();
   expect(alerts(root)).toEqual(['Der Server wurde entfernt, aber sein Schlüssel konnte nicht aus dem Schlüsselbund gelöscht werden.']);
+});
+
+test('removing asks first: nothing is removed before the confirmation, and it can be cancelled', async () => {
+  vi.mocked(api.removeLlmServer).mockResolvedValue(undefined);
+  const { root } = await open();
+  btn(row(root, 1), 'Entfernen').click();
+  const box = row(root, 1).querySelector<HTMLElement>('.confirm')!;
+  expect(box.textContent).toContain('Server „Lokal“ entfernen? Sein gespeicherter Schlüssel wird ebenfalls gelöscht.');
+  expect(api.removeLlmServer).not.toHaveBeenCalled();
+  btn(row(root, 1), 'Abbrechen').click();
+  expect(row(root, 1).querySelector('.confirm')).toBeNull();
+  await settle();
+  expect(api.removeLlmServer).not.toHaveBeenCalled();
+  expect(row(root, 1)).not.toBeNull();
+  await removeConfirmed(root, 1);
+  expect(api.removeLlmServer).toHaveBeenCalledTimes(1);
 });
 
 test('the test button of a row tests the server without a model', async () => {
@@ -569,10 +592,38 @@ test('the page is English', async () => {
   expect(row(root, 1).textContent).toContain('Writing style, Spam decision');
   expect([...select(root, 'set-llm-spam-server').options].map((o) => o.textContent)).toEqual(['None', 'Lokal']);
   btn(row(root, 1), 'Remove').click();
+  btn(row(root, 1), 'Remove').click();
   await settle();
   expect(alerts(root)).toEqual([
     'The server is still used for Writing style, Spam decision. Please choose another assignment first.',
   ]);
+});
+
+test('the server list shows the general hint', async () => {
+  const { root } = await open();
+  expect(root.querySelector('#set-llm-servers-title')!.parentElement!.textContent).toContain(
+    'Hat die Adresse keinen Pfad, wird „/v1“ ergänzt.');
+});
+
+test('the texts for a missing assignment name server and model of the task, in both languages', async () => {
+  const { de } = await import('./i18n/de');
+  const { en } = await import('./i18n/en');
+  for (const k of ['msg.style_no_endpoint', 'style.set_up_first'] as const) {
+    expect(de[k], k).toContain('Server und ein Modell für den Schreibstil');
+    expect(de[k], k).toContain('Einstellungen → Sprachmodelle');
+    expect(en[k], k).toContain('server and a model for “Writing style”');
+    expect(en[k], k).toContain('Settings → Language models');
+  }
+  for (const k of ['msg.spam_no_endpoint', 'spam.no_endpoint'] as const) {
+    expect(de[k], k).toContain('Spam-Entscheidung');
+    expect(de[k], k).toContain('Einstellungen → Sprachmodelle');
+    expect(en[k], k).toContain('“Spam decision”');
+    expect(en[k], k).toContain('Settings → Language models');
+  }
+  for (const k of ['llm.model', 'msg.llm_need_url']) {
+    expect(k in de, k).toBe(false);
+    expect(k in en, k).toBe(false);
+  }
 });
 
 test('the new texts exist in German and English', async () => {

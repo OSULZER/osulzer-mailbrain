@@ -50,11 +50,15 @@ export function createServerList(opts: ServerListOptions): ServerList {
   /** The rows whose edit form is open. */
   const editing = new Set<number>();
   const notes = new Map<number, Note>();
+  /** The rows whose removal waits for the confirmation. */
+  const confirmRemove = new Set<number>();
 
   const sec = section(t('llm.servers_title'), 'set-llm-servers-title');
   const list = el('ul', 'plain-list');
   list.id = 'set-llm-servers';
   const empty = el('p', 'muted', t('llm.no_servers'));
+  // A removal whose key could not be deleted: the row is gone, so the message lives here.
+  const listError = errorLine();
 
   const addForm = el('form', 'settings-form');
   addForm.id = 'set-llm-add';
@@ -74,7 +78,7 @@ export function createServerList(opts: ServerListOptions): ServerList {
     field(t('llm.api_key'), addKey, 'set-llm-add-key'),
     addActions, addError,
   );
-  sec.append(el('p', 'muted', t('llm.servers_hint')), empty, list, addForm);
+  sec.append(el('p', 'muted', t('llm.servers_hint')), el('p', 'muted', t('llm.general_hint')), empty, list, listError, addForm);
 
   addForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -206,8 +210,25 @@ export function createServerList(opts: ServerListOptions): ServerList {
       render();
     }));
     const remove = button(t('llm.server_remove'));
-    remove.addEventListener('click', () => void act(s.id, remove, async () => {
-      await api.removeLlmServer(s.id);
+    remove.addEventListener('click', () => {
+      confirmRemove.add(s.id);
+      notes.delete(s.id);
+      setError(listError, null);
+      render();
+    });
+    const removeNow = button(t('llm.server_remove'), 'primary');
+    removeNow.addEventListener('click', () => void act(s.id, removeNow, async () => {
+      confirmRemove.delete(s.id);
+      try {
+        await api.removeLlmServer(s.id);
+      } catch (e) {
+        // Only the key could not be deleted: the server is gone, so the list is reloaded and
+        // the message stays above the form.
+        if (!isCode(e, 'llm_key_delete_failed')) throw e;
+        await opts.reload();
+        if (!disposed) setError(listError, errorText(e));
+        return;
+      }
       if (disposed) return;
       servers = servers.filter((x) => x.id !== s.id);
       notes.delete(s.id);
@@ -216,8 +237,24 @@ export function createServerList(opts: ServerListOptions): ServerList {
     }, (e) => (isCode(e, 'llm_server_in_use') && s.used_by.length > 0
       ? t('llm.in_use_refused', { tasks: taskList(s.used_by) })
       : errorText(e))));
-    actions.append(test, remove);
-    li.append(actions);
+    const cancelRemove = button(t('common.cancel'));
+    cancelRemove.addEventListener('click', () => {
+      confirmRemove.delete(s.id);
+      render();
+    });
+    if (confirmRemove.has(s.id)) {
+      const box = el('div', 'confirm');
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', t('llm.server_remove'));
+      const choice = el('div', 'actions');
+      choice.append(removeNow, cancelRemove);
+      box.append(el('p', undefined, t('llm.remove_confirm', { name: s.name })), choice);
+      actions.append(test);
+      li.append(actions, box);
+    } else {
+      actions.append(test, remove);
+      li.append(actions);
+    }
 
     const note = notes.get(s.id);
     if (note?.error) {
@@ -248,6 +285,7 @@ export function createServerList(opts: ServerListOptions): ServerList {
     set(next) {
       servers = next;
       for (const id of [...editing]) if (!next.some((s) => s.id === id)) editing.delete(id);
+      for (const id of [...confirmRemove]) if (!next.some((s) => s.id === id)) confirmRemove.delete(id);
       render();
     },
     dispose() {

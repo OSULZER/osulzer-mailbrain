@@ -73,7 +73,7 @@ test('loads the settings of the account and shows the switch with its label', as
 test('without an endpoint the switch is disabled, says why and links to the language model page', async () => {
   const { root, links } = await open(spam({ endpoint_set: false, endpoint_private: false }));
   expect(filterSwitch(root).disabled).toBe(true);
-  expect(root.textContent).toContain('Der Spam-Filter braucht einen Endpunkt und ein Modell. Bitte zuerst unter „Sprachmodelle“ einrichten.');
+  expect(root.textContent).toContain('Der Spam-Filter braucht einen Server und ein Modell. Bitte zuerst unter Einstellungen → Sprachmodelle für die Spam-Entscheidung wählen.');
   btn(root, 'Zu „Sprachmodelle“').click();
   expect(links.llm).toHaveBeenCalled();
   expect(api.setSpamFilter).not.toHaveBeenCalled();
@@ -100,7 +100,7 @@ test('a refused switch goes back and shows the error in the section alert', asyn
   toggle(filterSwitch(root));
   await settle();
   expect(filterSwitch(root).checked).toBe(false);
-  expect(alerts(root)).toEqual(['Der Spam-Filter braucht einen Endpunkt und ein Modell: bitte zuerst unter „Sprachmodelle“ einrichten.']);
+  expect(alerts(root)).toEqual(['Der Spam-Filter braucht einen Server und ein Modell: bitte zuerst unter Einstellungen → Sprachmodelle für die Spam-Entscheidung wählen.']);
 });
 
 test('the notice appears only for an endpoint that is not private', async () => {
