@@ -19,17 +19,18 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::{one_line, parse, user_message, SYSTEM_PROMPT, TOOL};
+use super::{one_line, parse, user_message, Judged, MAX_ANSWER_TOKENS, SYSTEM_PROMPT, TOOL};
 use crate::access::Grants;
 use crate::actions::lookup::{self, Location};
 use crate::actions::service::{ActionOutcome, ActionService};
 use crate::db::activity::{self, Kind, NewActivity, CLIENT_APP};
 use crate::db::folders::{self, FolderRole};
+use crate::db::llm_servers::{self, Task, TaskEndpoint};
 use crate::db::queue::{self, MAX_ATTEMPTS, STAGE_SPAM, STAGE_TEXT};
 use crate::db::{settings, spam};
 use crate::i18n::{system_lang, Lang};
 use crate::llm::{self, Endpoint, LlmError};
-use crate::secrets::{SecretStore, LLM_API_KEY};
+use crate::secrets::SecretStore;
 use crate::util::unix_now;
 use crate::{Db, Error, Result};
 
@@ -37,9 +38,6 @@ use crate::{Db, Error, Result};
 pub const PASS_LIMIT: u32 = 20;
 /// The worker also wakes this often without a signal (entries that backed off become due).
 pub const WAKE_EVERY: Duration = Duration::from_secs(60);
-/// Temporary fixed threshold: a mail scoring at least this is moved. Task 3 replaces it with
-/// the mailbox's own threshold.
-const FIXED_THRESHOLD: u8 = 80;
 
 /// One verdict may take this long (a local model may have to load first); short in tests.
 const CHAT_TIMEOUT: Duration = if cfg!(test) {
@@ -98,9 +96,8 @@ struct Candidate {
     from_addr: String,
     subject: Option<String>,
     text: Option<String>,
-    base_url: String,
-    model: String,
-    no_thinking: bool,
+    endpoint: TaskEndpoint,
+    threshold: u8,
     lang: Lang,
 }
 
@@ -175,9 +172,7 @@ fn decide(c: &Connection, id: i64) -> Result<Next> {
     {
         return Ok(Next::Wait);
     }
-    let (Some(base_url), Some(model)) =
-        (settings::get_llm_base_url(c)?, settings::get_llm_model(c)?)
-    else {
+    let Some(endpoint) = llm_servers::endpoint_for(c, Task::Spam)? else {
         return Ok(Next::Wait);
     };
     let account_id = loc.account_id;
@@ -206,9 +201,8 @@ fn decide(c: &Connection, id: i64) -> Result<Next> {
         from_addr,
         subject,
         text,
-        base_url,
-        model,
-        no_thinking: settings::get_llm_no_thinking(c)?,
+        endpoint,
+        threshold: spam::threshold(c, account_id)?,
         lang: settings::get_ui_language(c)?.effective(system_lang()),
     })))
 }
@@ -233,8 +227,33 @@ fn shown(s: &str, max: usize) -> String {
     one_line(s).chars().take(max).collect()
 }
 
-/// The activity row, the move record and the completed entry, in one transaction.
-fn record(c: &Connection, id: i64, m: &Candidate, reason: &str, o: &ActionOutcome) -> Result<()> {
+/// Stores the model's answer as a rating of the mailbox (not moved yet); returns its id.
+fn rate(c: &Connection, m: &Candidate, j: &Judged) -> Result<i64> {
+    let from = shown(&m.from_addr, FROM_CHARS);
+    let subject = m.subject.as_deref().map(|s| shown(s, SUBJECT_CHARS));
+    spam::add_rating(
+        c,
+        &spam::NewRating {
+            account_id: m.account_id,
+            ts: unix_now(),
+            from_addr: &from,
+            subject: subject.as_deref(),
+            score: j.score,
+            reason: &j.reason,
+        },
+    )
+}
+
+/// The activity row, the move record, the rating marked as moved and the completed entry, in
+/// one transaction.
+fn record(
+    c: &Connection,
+    id: i64,
+    m: &Candidate,
+    j: &Judged,
+    rating_id: i64,
+    o: &ActionOutcome,
+) -> Result<()> {
     let now = unix_now();
     let activity_id = activity::append(
         c,
@@ -249,7 +268,8 @@ fn record(c: &Connection, id: i64, m: &Candidate, reason: &str, o: &ActionOutcom
             params: &json!({
                 "from": shown(&m.from_addr, FROM_CHARS),
                 "subject": m.subject.as_deref().map(|s| shown(s, SUBJECT_CHARS)),
-                "reason": reason,
+                "score": j.score,
+                "reason": j.reason,
             }),
             ok: true,
             result: &o.summary,
@@ -266,6 +286,7 @@ fn record(c: &Connection, id: i64, m: &Candidate, reason: &str, o: &ActionOutcom
             activity_id,
         },
     )?;
+    spam::mark_rating_moved(c, rating_id)?;
     queue::complete(c, OBJECT, id, STAGE_SPAM)
 }
 
@@ -295,16 +316,23 @@ impl From<Error> for Fault {
     }
 }
 
-/// Reads the API key at most once per pass, and only when a mail is judged.
+/// The key last read in a pass, with the name it was read under.
+type KeyCache = Option<(String, Option<String>)>;
+
+/// Reads the API key stored under `key_ref` (once per pass and name), and only when a mail is
+/// judged. An empty key counts as none.
 fn api_key(
     secrets: &dyn SecretStore,
-    cache: &mut Option<Option<String>>,
+    key_ref: &str,
+    cache: &mut KeyCache,
 ) -> Result<Option<String>> {
-    if let Some(k) = cache {
-        return Ok(k.clone());
+    if let Some((name, k)) = cache {
+        if name == key_ref {
+            return Ok(k.clone());
+        }
     }
-    let k = secrets.get_secret(LLM_API_KEY)?.filter(|k| !k.is_empty());
-    *cache = Some(k.clone());
+    let k = secrets.get_secret(key_ref)?.filter(|k| !k.is_empty());
+    *cache = Some((key_ref.to_string(), k.clone()));
     Ok(k)
 }
 
@@ -313,7 +341,7 @@ async fn handle(
     secrets: &dyn SecretStore,
     actions: &ActionService,
     id: i64,
-    key: &mut Option<Option<String>>,
+    key: &mut KeyCache,
     cancel: &CancellationToken,
 ) -> std::result::Result<Handled, Fault> {
     let m = match write(db, move |c| decide(c, id)).await? {
@@ -322,12 +350,11 @@ async fn handle(
         Next::Judge(m) => m,
     };
     let ep = Endpoint {
-        base_url: m.base_url.clone(),
-        model: m.model.clone(),
-        api_key: api_key(secrets, key).map_err(Fault::Pass)?,
-        no_thinking: m.no_thinking,
-        // Task 3 sets MAX_ANSWER_TOKENS here.
-        max_tokens: None,
+        base_url: m.endpoint.base_url.clone(),
+        model: m.endpoint.model.clone(),
+        api_key: api_key(secrets, &m.endpoint.key_ref, key).map_err(Fault::Pass)?,
+        no_thinking: m.endpoint.no_thinking,
+        max_tokens: Some(MAX_ANSWER_TOKENS),
     };
     let user = user_message(
         m.from_name.as_deref(),
@@ -357,12 +384,23 @@ async fn handle(
             return Ok(Handled::Stop);
         }
     };
-    if judged.score.is_none_or(|s| s < FIXED_THRESHOLD) {
-        write(db, move |c| queue::complete(c, OBJECT, id, STAGE_SPAM)).await?;
-        return Ok(Handled::Skipped);
-    }
-    // The model may have taken a while: the user may have read the mail or switched off.
+    // Every answer is rated. One without a score, or below the mailbox's threshold, ends the
+    // mail's check in the same write.
     let m: Arc<Candidate> = Arc::from(m);
+    let (rated, j) = (m.clone(), judged.clone());
+    let rating_id = write(db, move |c| {
+        let rating_id = rate(c, &rated, &j)?;
+        if j.score.is_none_or(|s| s < rated.threshold) {
+            queue::complete(c, OBJECT, id, STAGE_SPAM)?;
+            return Ok(None);
+        }
+        Ok(Some(rating_id))
+    })
+    .await?;
+    let Some(rating_id) = rating_id else {
+        return Ok(Handled::Skipped);
+    };
+    // The model may have taken a while: the user may have read the mail or switched off.
     let check = m.clone();
     let moving = write(db, move |c| {
         if still_there(c, id, &check)? {
@@ -381,8 +419,7 @@ async fn handle(
     {
         Ok(o) => {
             let account_id = o.account_id;
-            let reason = judged.reason;
-            let written = write(db, move |c| record(c, id, &m, &reason, &o)).await;
+            let written = write(db, move |c| record(c, id, &m, &judged, rating_id, &o)).await;
             if written.is_err() {
                 // The move is done and is not repeated; without the entry the mail is not
                 // judged again. Its activity row is lost, so say so (no mail content).
@@ -576,6 +613,7 @@ mod tests {
     use crate::actions::service::ActionService;
     use crate::actions::testing::{FakeImapConnector, FakeImapState, FakeSmtp, SharedFakeImap};
     use crate::db::folders::{self, FolderRole};
+    use crate::db::llm_servers::{self, Assignment, Task};
     use crate::db::messages::{self, NewMessage};
     use crate::db::queue::{self, MAX_ATTEMPTS, STAGE_SPAM, STAGE_TEXT};
     use crate::db::testutil::{add_sent, new_account};
@@ -595,17 +633,35 @@ mod tests {
         secrets: Arc<MemoryStore>,
         moved: Arc<StdMutex<Vec<i64>>>,
         acc: i64,
+        /// The server the spam task is assigned to.
+        server: i64,
         inbox: i64,
         junk: i64,
         sent: i64,
         next_uid: std::cell::Cell<u32>,
     }
 
-    /// An account with the filter on (INBOX uv 1, Spam uv 7, Sent uv 5), the endpoint at
-    /// `base_url` and German as the UI language.
+    /// Adds a server at `base_url` and assigns `task` to it with the model `model-x`.
+    fn assign_task(c: &Connection, task: Task, name: &str, base_url: &str) -> i64 {
+        let s = llm_servers::add(c, name, base_url, 1).unwrap();
+        llm_servers::assign(
+            c,
+            task,
+            Some(&Assignment {
+                server_id: s.id,
+                model: "model-x".into(),
+                no_thinking: false,
+            }),
+        )
+        .unwrap();
+        s.id
+    }
+
+    /// An account with the filter on (INBOX uv 1, Spam uv 7, Sent uv 5), the spam task on a
+    /// server at `base_url` and German as the UI language.
     fn fx(base_url: &str) -> Fx {
         let db = Db::open_in_memory().unwrap();
-        let (acc, inbox, junk, sent) = db
+        let (acc, inbox, junk, sent, server) = db
             .write(|c| {
                 let acc = accounts::insert(c, &new_account("me@x.de"), 1)?;
                 let folder = |path: &str, role: FolderRole, uv: u32| {
@@ -618,9 +674,8 @@ mod tests {
                 let sent = folder("Sent", FolderRole::Sent, 5);
                 spam::set_enabled(c, acc, true)?;
                 settings::set_ui_language(c, UiLanguage::De)?;
-                settings::set_llm_base_url(c, Some(base_url))?;
-                settings::set_llm_model(c, Some("model-x"))?;
-                Ok((acc, inbox, junk, sent))
+                let server = assign_task(c, Task::Spam, "Spam server", base_url);
+                Ok((acc, inbox, junk, sent, server))
             })
             .unwrap();
         let secrets = Arc::new(MemoryStore::default());
@@ -648,6 +703,7 @@ mod tests {
             secrets,
             moved: Arc::new(StdMutex::new(Vec::new())),
             acc,
+            server,
             inbox,
             junk,
             sent,
@@ -828,6 +884,7 @@ mod tests {
             serde_json::json!({
                 "from": "Bad@Spam.com",
                 "subject": "Rechnung offen",
+                "score": 90,
                 "reason": "Eine gefälschte Rechnung."
             })
         );
@@ -1177,11 +1234,159 @@ mod tests {
     async fn without_an_endpoint_the_entry_waits() {
         let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
-        f.db.write(|c| settings::set_llm_model(c, None)).unwrap();
+        f.db.write(|c| llm_servers::assign(c, Task::Spam, None))
+            .unwrap();
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
         assert_eq!(f.run().await, 0);
         assert!(mock.requests().is_empty());
         assert_eq!(f.entry(id), Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_server_removed_between_two_mails_makes_the_second_wait() {
+        let mock = Mock::start(Reply::chat("10\nok")).await;
+        let f = fx(&mock.base_url);
+        let first = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.run().await;
+        assert_eq!(f.entry(first), None);
+        f.db.write(|c| {
+            llm_servers::assign(c, Task::Spam, None)?;
+            llm_servers::remove(c, f.server)?.unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let second = f.mail("<2@x>", "c@d.com", "y", Some("y"));
+        assert_eq!(f.run().await, 0);
+        assert_eq!(mock.requests().len(), 1);
+        assert_eq!(f.entry(second), Some(0));
+    }
+
+    fn ratings(f: &Fx) -> Vec<spam::Rating> {
+        f.db.read(|c| spam::ratings(c, f.acc)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_score_at_or_above_the_threshold_moves_and_is_rated() {
+        let mock = Mock::start(Reply::chat("85\nGefälscht.")).await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "Betreff", Some("x"));
+        f.imap.lock().unwrap().moves.push_back(Ok(Some((7, 55))));
+        assert_eq!(f.run().await, 1);
+        assert!(!f.in_inbox(id));
+        let r = ratings(&f);
+        assert_eq!(r.len(), 1);
+        assert_eq!(
+            (r[0].score, r[0].moved, r[0].from_addr.as_str()),
+            (Some(85), true, "a@b.com")
+        );
+        assert_eq!(r[0].subject.as_deref(), Some("Betreff"));
+        assert_eq!(r[0].reason, "Gefälscht.");
+        let params: serde_json::Value = serde_json::from_str(&f.activity()[0].5).unwrap();
+        assert_eq!(params["score"], serde_json::json!(85));
+    }
+
+    #[tokio::test]
+    async fn a_score_below_the_mailbox_threshold_is_rated_but_stays() {
+        let mock = Mock::start(Reply::chat("85\nVerdächtig.")).await;
+        let f = fx(&mock.base_url);
+        f.db.write(|c| spam::set_threshold(c, f.acc, 90)).unwrap();
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        assert_eq!(f.run().await, 0);
+        assert!(f.in_inbox(id) && f.calls().is_empty());
+        assert_eq!(f.entry(id), None);
+        let r = ratings(&f);
+        assert_eq!((r.len(), r[0].score, r[0].moved), (1, Some(85), false));
+        assert!(f.activity().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_score_exactly_at_the_threshold_moves() {
+        let mock = Mock::start(Reply::chat("90\nx")).await;
+        let f = fx(&mock.base_url);
+        f.db.write(|c| spam::set_threshold(c, f.acc, 90)).unwrap();
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        assert_eq!(f.run().await, 1);
+        assert!(!f.in_inbox(id));
+        assert!(ratings(&f)[0].moved);
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_a_score_is_rated_and_moves_nothing() {
+        let mock = Mock::start(Reply::chat("Ich weiß es nicht.")).await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        assert_eq!(f.run().await, 0);
+        assert!(f.in_inbox(id) && f.calls().is_empty());
+        assert_eq!(f.entry(id), None);
+        let r = ratings(&f);
+        assert_eq!((r.len(), r[0].score, r[0].moved), (1, None, false));
+    }
+
+    #[tokio::test]
+    async fn known_senders_and_failed_requests_write_no_rating() {
+        let mock = Mock::start(Reply::chat("90\nx")).await;
+        let f = fx(&mock.base_url);
+        f.db.write(|c| {
+            add_sent(c, "s1", 1, f.sent, 1, &["friend@good.de"], &[], "x", None);
+            Ok(())
+        })
+        .unwrap();
+        f.mail("<f@x>", "friend@good.de", "x", Some("x"));
+        f.run().await;
+        assert!(ratings(&f).is_empty());
+
+        let down = Mock::start(server_error()).await;
+        let g = fx(&down.base_url);
+        g.mail("<1@x>", "a@b.com", "x", Some("x"));
+        g.run().await;
+        assert_eq!(down.requests().len(), 1);
+        assert!(ratings(&g).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_request_caps_the_answer_length() {
+        let mock = Mock::start(Reply::chat("10\nok")).await;
+        let f = fx(&mock.base_url);
+        f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.run().await;
+        assert!(
+            mock.requests()[0].contains("\"max_tokens\":400"),
+            "{}",
+            mock.requests()[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_key_of_the_spam_server_is_used() {
+        let spam_mock = Mock::start(Reply::chat("10\nok")).await;
+        let other = Mock::start(Reply::chat("10\nok")).await;
+        let f = fx(&spam_mock.base_url);
+        let style =
+            f.db.write(|c| Ok(assign_task(c, Task::Style, "Style server", &other.base_url)))
+                .unwrap();
+        let key_of = |id: i64| {
+            f.db.read(|c| Ok(llm_servers::get(c, id)?.unwrap().key_ref))
+                .unwrap()
+        };
+        f.secrets.set_secret(&key_of(f.server), "spamkey").unwrap();
+        f.secrets.set_secret(&key_of(style), "stylekey").unwrap();
+        f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.run().await;
+        let req = spam_mock.requests()[0].to_lowercase();
+        assert!(req.contains("authorization: bearer spamkey"), "{req}");
+        assert!(other.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_long_subject_is_cut_in_the_rating_too() {
+        let mock = Mock::start(Reply::chat("10\nok")).await;
+        let f = fx(&mock.base_url);
+        let from = format!("{}@spam.com", "a".repeat(400));
+        f.mail("<1@x>", &from, &"ü".repeat(5000), Some("x"));
+        f.run().await;
+        let r = ratings(&f);
+        assert_eq!(r[0].subject.as_deref(), Some("ü".repeat(300).as_str()));
+        assert_eq!(r[0].from_addr, "a".repeat(320));
     }
 
     #[tokio::test]

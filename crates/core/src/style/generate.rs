@@ -6,13 +6,14 @@ use std::time::Duration;
 use super::prompt::{system_prompt, user_message};
 use super::samples::{collect, SamplesError};
 use super::Register;
+use crate::db::llm_servers::{self, Task};
 use crate::db::settings;
 use crate::db::style_guides::{
     self, ConfirmedEdit, Generated, GuideSource, SaveOutcome, STYLE_GUIDE_MAX_CHARS,
 };
 use crate::i18n::message::{Code, UiMessage};
 use crate::llm::{self, Endpoint, LlmError};
-use crate::secrets::{SecretStore, LLM_API_KEY};
+use crate::secrets::SecretStore;
 use crate::util::unix_now;
 use crate::{Db, Error};
 
@@ -122,12 +123,10 @@ pub async fn generate_with_progress(
     on_progress(Progress::Collecting);
     let read_db = db.clone();
     let allowed = confirmed.clone();
-    let (base_url, model, no_thinking, samples) = tokio::task::spawn_blocking(move || {
+    let (task, samples) = tokio::task::spawn_blocking(move || {
         read_db
             .read(|c| {
-                let base_url = settings::get_llm_base_url(c)?;
-                let model = settings::get_llm_model(c)?;
-                let (Some(base_url), Some(model)) = (base_url, model) else {
+                let Some(task) = llm_servers::endpoint_for(c, Task::Style)? else {
                     return Ok(Err(GenerateError::NoEndpoint));
                 };
                 let refused = style_guides::get(c, account_id, register)?.is_some_and(|g| {
@@ -137,9 +136,8 @@ pub async fn generate_with_progress(
                     return Ok(Err(GenerateError::EditedByUser));
                 }
                 let budget = settings::get_style_char_budget(c)? as usize;
-                let no_thinking = settings::get_llm_no_thinking(c)?;
                 Ok(collect(c, account_id, register, budget, unix_now())
-                    .map(|s| (base_url, model, no_thinking, s))
+                    .map(|s| (task, s))
                     .map_err(GenerateError::from))
             })
             .map_err(GenerateError::Db)
@@ -148,14 +146,14 @@ pub async fn generate_with_progress(
     .map_err(join_err)???;
 
     let api_key = secrets
-        .get_secret(LLM_API_KEY)
+        .get_secret(&task.key_ref)
         .map_err(GenerateError::Db)?
         .filter(|k| !k.is_empty());
     let ep = Endpoint {
-        base_url,
-        model,
+        base_url: task.base_url,
+        model: task.model,
         api_key,
-        no_thinking,
+        no_thinking: task.no_thinking,
         max_tokens: None,
     };
     let user = user_message(&samples);
@@ -226,6 +224,7 @@ mod tests {
     use super::*;
     use crate::db::accounts;
     use crate::db::folders::{self, FolderRole};
+    use crate::db::llm_servers::{self, Assignment, Task};
     use crate::db::testutil::{add_sent, new_account};
     use crate::llm::mock::{Mock, Reply};
     use crate::secrets::MemoryStore;
@@ -237,7 +236,23 @@ mod tests {
         account: i64,
     }
 
-    /// An account with six formal sent mails and the endpoint at `base_url`.
+    /// Adds a server at `base_url` and assigns `task` to it with the model `model-x`.
+    fn assign_task(c: &rusqlite::Connection, task: Task, name: &str, base_url: &str) -> i64 {
+        let s = llm_servers::add(c, name, base_url, 1).unwrap();
+        llm_servers::assign(
+            c,
+            task,
+            Some(&Assignment {
+                server_id: s.id,
+                model: "model-x".into(),
+                no_thinking: false,
+            }),
+        )
+        .unwrap();
+        s.id
+    }
+
+    /// An account with six formal sent mails and the style task on a server at `base_url`.
     fn fx(base_url: &str) -> Fx {
         let db = Db::open_in_memory().unwrap();
         let account = db
@@ -259,8 +274,7 @@ mod tests {
                         )),
                     );
                 }
-                settings::set_llm_base_url(c, Some(base_url))?;
-                settings::set_llm_model(c, Some("model-x"))?;
+                assign_task(c, Task::Style, "Style server", base_url);
                 Ok(a)
             })
             .unwrap();
@@ -419,8 +433,46 @@ mod tests {
     #[tokio::test]
     async fn generate_without_endpoint() {
         let fx = fx("http://127.0.0.1:1/v1");
-        fx.db.write(|c| settings::set_llm_model(c, None)).unwrap();
+        fx.db
+            .write(|c| llm_servers::assign(c, Task::Style, None))
+            .unwrap();
         assert!(matches!(fx.run().await, Err(GenerateError::NoEndpoint)));
+    }
+
+    #[tokio::test]
+    async fn generate_uses_the_style_server_and_its_key() {
+        let style_mock = Mock::start(Reply::chat("Anleitung")).await;
+        let spam_mock = Mock::start(Reply::chat("90\nx")).await;
+        let fx = fx(&style_mock.base_url);
+        let spam_server = fx
+            .db
+            .write(|c| {
+                Ok(assign_task(
+                    c,
+                    Task::Spam,
+                    "Spam server",
+                    &spam_mock.base_url,
+                ))
+            })
+            .unwrap();
+        let store = MemoryStore::default();
+        let key_of = |id: i64| {
+            fx.db
+                .read(|c| Ok(llm_servers::get(c, id)?.unwrap().key_ref))
+                .unwrap()
+        };
+        let style_server = fx
+            .db
+            .read(|c| Ok(llm_servers::assignment(c, Task::Style)?.unwrap().server_id))
+            .unwrap();
+        store.set_secret(&key_of(style_server), "stylekey").unwrap();
+        store.set_secret(&key_of(spam_server), "spamkey").unwrap();
+        generate(&fx.db, &store, fx.account, Register::Formal)
+            .await
+            .unwrap();
+        let req = style_mock.requests()[0].to_lowercase();
+        assert!(req.contains("authorization: bearer stylekey"), "{req}");
+        assert!(spam_mock.requests().is_empty());
     }
 
     #[tokio::test]
