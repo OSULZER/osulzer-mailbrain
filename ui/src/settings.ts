@@ -7,6 +7,7 @@ import { createLanguageSettings } from './settings/language';
 import { createLlmSettings } from './settings/llm';
 import { createStartupSettings } from './settings/startup';
 import { createUpdateSettings } from './settings/updates';
+import { mountSpamSettings } from './settings/account-spam';
 import { mountStyleSettings } from './settings/style';
 import {
   accountPageId, createAccountSwitcher, createSettingsMenu, currentAccount, parseAccountPage, type SettingsPageId,
@@ -97,6 +98,8 @@ export function mountSettings(
   }
 
   function unmountPage(): void {
+    const key = shown?.key as SettingsPageId | undefined;
+    if (key && isAppPage(key)) appPages.get(key)?.hidden?.();
     shown?.dispose();
     shown = null;
     title = null;
@@ -128,12 +131,12 @@ export function mountSettings(
       const host = el('div', 'settings');
       content.append(title, host);
       const acc = { id: account.account_id, address: account.address };
-      shown = {
-        key: selectedPage,
-        dispose: target.page.id === 'style'
-          ? mountStyleSettings(host, acc, () => select('llm'))
-          : mountAccountSettings(host, acc, target.page.sections),
-      };
+      const dispose = target.page.id === 'style'
+        ? mountStyleSettings(host, acc, () => select('llm'))
+        : target.page.id === 'spam'
+          ? mountSpamSettings(host, acc, () => select('llm'), () => select(accountPageId(acc.id, 'folders')))
+          : mountAccountSettings(host, acc, target.page.sections);
+      shown = { key: selectedPage, dispose };
       return;
     }
     if (shown?.key === selectedPage) return;
@@ -141,6 +144,7 @@ export function mountSettings(
     const page = isAppPage(selectedPage)
       ? appPage(selectedPage) : manageRoot;
     content.append(page);
+    if (isAppPage(selectedPage)) appPages.get(selectedPage)?.shown?.();
     shown = { key: selectedPage, dispose: () => {} };
   }
 

@@ -139,9 +139,9 @@ export interface AccountSettings {
   smtp: SmtpSettings | null;
   signatures: Signature[];
   allowed_recipients: AllowedRecipient[];
-  /** Trash, archive, drafts and sent, in that order. */
+  /** Trash, archive, drafts, sent and junk, in that order. */
   folder_roles: FolderRoleSetting[];
-  /** Folders that can be chosen for a role (no INBOX, no junk); a trash folder only as trash. */
+  /** Folders that can be chosen for a role (no INBOX); a trash folder only as trash, a junk folder only as junk. */
   folders: FolderChoice[];
   /** The user's additional instructions for agents on this account. */
   instructions: string | null;
@@ -159,7 +159,7 @@ export interface InstructionsSettings {
 }
 
 export type FolderRole = 'inbox' | 'sent' | 'drafts' | 'trash' | 'junk' | 'archive';
-export type ChoosableRole = 'trash' | 'archive' | 'drafts' | 'sent';
+export type ChoosableRole = 'trash' | 'archive' | 'drafts' | 'sent' | 'junk';
 
 /** Mirrors `FolderRoleSetting`; `source` says where the folder comes from. */
 export interface FolderRoleSetting {
@@ -333,15 +333,72 @@ export interface StyleSettings {
   jobs: JobView[];
 }
 
-/** Mirrors `LlmSettings`; the API key itself never reaches the window. */
-export interface LlmSettings {
-  base_url: string | null;
-  model: string | null;
-  has_api_key: boolean;
-  is_private: boolean;
-  char_budget: number;
+/** Mirrors `LlmServerView` (src-tauri/src/commands_llm.rs); the API key itself never reaches the window. */
+export interface LlmServer {
+  id: number;
+  name: string;
+  base_url: string;
+  has_key: boolean;
+  /** The host is local or in a private network, so mails stay in the network. */
+  private: boolean;
+  /** The tasks (`style`, `spam`) that use the server. */
+  used_by: string[];
+}
+
+/** The task names the backend uses. */
+export type LlmTask = 'style' | 'spam';
+
+/** Mirrors `TaskView`: the server and model of one task. */
+export interface LlmTaskView {
+  server_id: number;
+  model: string;
   /** Requests ask the model not to think first. */
   no_thinking: boolean;
+}
+
+/** Mirrors `LlmTasks`. */
+export interface LlmTasks {
+  style: LlmTaskView | null;
+  spam: LlmTaskView | null;
+  /** Character budget for the mails shown to the style generator. */
+  char_budget: number;
+}
+
+/** Mirrors `Rating` (crates/core/src/db/spam.rs): one rating of the spam model; `ts` is unix seconds. */
+export interface SpamRating {
+  id: number;
+  ts: number;
+  from_addr: string;
+  subject: string | null;
+  /** 0 to 100; `null`: the answer held no usable score. */
+  score: number | null;
+  moved: boolean;
+  reason: string;
+}
+
+/** Mirrors `SpamSettings` (src-tauri/src/commands_spam.rs): the spam filter of one account. */
+export interface SpamSettings {
+  enabled: boolean;
+  /** An endpoint and a model are set: the filter can be switched on. */
+  endpoint_set: boolean;
+  /** The endpoint is on a private host: mail content stays local. */
+  endpoint_private: boolean;
+  /** The mailbox moves mail rated at or above this value (50 to 100). */
+  threshold: number;
+  /** Path of the junk folder; `null`: there is none and the filter moves nothing. */
+  junk_folder: string | null;
+  /** The junk folder is the inbox itself (a wrong choice): the filter moves nothing. */
+  junk_is_inbox: boolean;
+  /** The global sound switch. */
+  sound: boolean;
+  /** Mails of the account still queued for the check (with attempts left). */
+  waiting: number;
+}
+
+/** Mirrors `SpamCount`: mails the filter moved for one account today and that were not taken back. */
+export interface SpamCount {
+  account_id: number;
+  moved: number;
 }
 
 // Tauri 2 camelCases the top-level command arguments (account_id -> accountId); the fields
@@ -449,14 +506,41 @@ export const api = {
   /** `overwriteEdited`: the user confirmed replacing the hand-edited guides as they are now. */
   generateStyleGuides: (id: number, registers: StyleRegister[], overwriteEdited: boolean) =>
     invoke<StyleSettings>('generate_style_guides', { accountId: id, registers, overwriteEdited }),
-  getLlmSettings: () => invoke<LlmSettings>('get_llm_settings'),
-  setLlmSettings: (baseUrl: string | null, model: string | null, charBudget: number, noThinking: boolean) =>
-    invoke<LlmSettings>('set_llm_settings', { baseUrl, model, charBudget, noThinking }),
+  listLlmServers: () => invoke<LlmServer[]>('list_llm_servers'),
+  /** `key`: `null` or empty adds the server without a key. */
+  addLlmServer: (name: string, baseUrl: string, key: string | null) =>
+    invoke<LlmServer>('add_llm_server', { name, baseUrl, key }),
+  /** Changes name and address; key and task assignments stay. */
+  updateLlmServer: (id: number, name: string, baseUrl: string) =>
+    invoke<LlmServer>('update_llm_server', { id, name, baseUrl }),
   /** `null` removes the stored key. */
-  setLlmApiKey: (key: string | null) => invoke<LlmSettings>('set_llm_api_key', { key }),
-  listLlmModels: () => invoke<string[]>('list_llm_models'),
-  /** Answers with the message for the result of the test request. */
-  testLlmEndpoint: () => invoke<UiMessage>('test_llm_endpoint'),
+  setLlmServerKey: (id: number, key: string | null) => invoke<void>('set_llm_server_key', { id, key }),
+  /** Refused with `llm_server_in_use` while a task uses the server. */
+  removeLlmServer: (id: number) => invoke<void>('remove_llm_server', { id }),
+  listLlmServerModels: (id: number) => invoke<string[]>('list_llm_server_models', { id }),
+  /**
+   * With a model one short question is asked of it; with `null` only the model list is fetched.
+   * `task` `spam` sends the request under the same answer cap as the spam filter.
+   */
+  testLlmServer: (id: number, model: string | null, task?: LlmTask) =>
+    invoke<UiMessage>('test_llm_server', { id, model, task: task ?? null }),
+  getLlmTasks: () => invoke<LlmTasks>('get_llm_tasks'),
+  /** `serverId` and `model` both `null` clears the task. */
+  setLlmTask: (task: LlmTask, serverId: number | null, model: string | null, noThinking: boolean) =>
+    invoke<void>('set_llm_task', { task, serverId, model, noThinking }),
+  setStyleCharBudget: (value: number) => invoke<void>('set_style_char_budget', { value }),
+  getSpamSettings: (accountId: number) => invoke<SpamSettings>('get_spam_settings', { accountId }),
+  /** Refused with `spam_no_endpoint` when switching on without an endpoint and a model. */
+  setSpamFilter: (accountId: number, on: boolean) => invoke<SpamSettings>('set_spam_filter', { accountId, on }),
+  /** `value` from 50 to 100, else refused with `spam_threshold_range`. */
+  setSpamThreshold: (accountId: number, value: number) =>
+    invoke<SpamSettings>('set_spam_threshold', { accountId, value }),
+  /** The last 100 ratings of the mailbox, newest first. */
+  getSpamRatings: (accountId: number) => invoke<SpamRating[]>('get_spam_ratings', { accountId }),
+  /** The sound switch applies to all accounts. */
+  setSpamSound: (on: boolean) => invoke<void>('set_spam_sound', { on }),
+  /** One entry for every account with the filter on (also with 0), none for the others; `since` is unix seconds. */
+  getSpamToday: (since: number) => invoke<SpamCount[]>('get_spam_today', { since }),
   onStatus: (cb: (s: AccountStatus[]) => void): Promise<() => void> =>
     listen<AccountStatus[]>('status-changed', (e) => cb(e.payload)),
   onIndex: (cb: (o: IndexOverview) => void): Promise<() => void> =>
@@ -466,6 +550,12 @@ export const api = {
   onUpdateAvailable: (cb: (status: UpdateStatus) => void): Promise<() => void> =>
     listen<UpdateStatus>('update-available', (e) => cb(e.payload)),
   onActivity: (cb: () => void): Promise<() => void> => listen('activity-changed', () => cb()),
+  /** The spam filter moved a mail; the payload is the bare account id. */
+  onSpamMoved: (cb: (accountId: number) => void): Promise<() => void> =>
+    listen<number>('spam-moved', (e) => cb(e.payload)),
+  /** The spam filter wrote a rating, moved or not; the payload is the bare account id. */
+  onSpamRated: (cb: (accountId: number) => void): Promise<() => void> =>
+    listen<number>('spam-rated', (e) => cb(e.payload)),
 };
 
 /** A translatable message from the backend; `params` is omitted when empty. */

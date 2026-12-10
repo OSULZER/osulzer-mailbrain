@@ -28,6 +28,9 @@ tauri-plugin-opener = "2"
 # is written unquoted.
 auto-launch = "0.6"
 tokio = { version = "1", features = ["time", "sync", "macros"] }
+# The spam filter sound (`sound`): playback and the WAV decoder only. Linux builds need
+# libasound2-dev.
+rodio = { version = "0.23", default-features = false, features = ["playback", "wav"] }
 
 # Already in the dependency tree (through Tauri); only for the native error box at start.
 [target.'cfg(windows)'.dependencies]

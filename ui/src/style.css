@@ -262,7 +262,7 @@ p { margin: 0; }
 .entry-head { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 0.85rem; color: var(--muted); }
 .entry-client { font-weight: 600; color: var(--text); }
 .entry-mail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.entry-result { font-size: 0.9rem; overflow-wrap: anywhere; }
+.entry-result, .entry-reason { font-size: 0.9rem; overflow-wrap: anywhere; }
 
 .mail-panel {
   background: var(--surface);
@@ -480,3 +480,11 @@ p { margin: 0; }
 .wizard-snippet h3 { font-size: 0.9rem; margin: 0 0 4px; }
 .wizard-code { font-family: Consolas, monospace; font-size: 0.8rem; background: var(--bg); border-radius: 8px; padding: 8px 10px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .add-account-dialog { --width: 520px; }
+
+/* Spam page: the list of ratings */
+.rating { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+.rating-above { border-color: var(--danger); border-left-width: 4px; }
+.rating-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; overflow-wrap: anywhere; }
+.rating-score { font-variant-numeric: tabular-nums; font-weight: 600; }
+.rating-mark { color: var(--danger); font-size: 0.9rem; }
+.rating-reason { margin: 0; overflow-wrap: anywhere; }

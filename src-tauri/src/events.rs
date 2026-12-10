@@ -1,11 +1,13 @@
 //! Forwards changes to the frontend: `status-changed` (sync supervisor), `index-changed`
 //! (index service and supervisor), `activity-changed` (MCP calls, undo and server changes
-//! by the action service) and `style-changed` for style guides saved by an agent.
+//! by the action service), `style-changed` for style guides saved by an agent and
+//! `spam-moved` when the spam filter moved a mail and `spam-rated` for every rating it wrote.
 
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use mailbrain_core::db::settings;
 use mailbrain_core::status;
 use mailbrain_core::sync::supervisor::Supervisor;
 use mailbrain_core::Db;
@@ -13,12 +15,17 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, watch};
 
 use crate::commands::{self, OverviewSource};
+use crate::sound;
 
 pub const STATUS_CHANGED: &str = "status-changed";
 pub const INDEX_CHANGED: &str = "index-changed";
 pub const ACTIVITY_CHANGED: &str = "activity-changed";
 /// A style guide or its generation job changed; the payload is `{account_id}`.
 pub const STYLE_CHANGED: &str = "style-changed";
+/// The spam filter moved a mail; the payload is the account id.
+pub const SPAM_MOVED: &str = "spam-moved";
+/// The spam filter wrote a rating (moved or not); the payload is the account id.
+pub const SPAM_RATED: &str = "spam-rated";
 /// Pause between two emissions of the sync status and of the index overview.
 pub const STATUS_MIN_INTERVAL: Duration = Duration::from_secs(3);
 /// How long the directory sizes of the storage line are reused.
@@ -246,6 +253,30 @@ pub fn style_hook(app: AppHandle) -> Arc<dyn Fn(i64) + Send + Sync> {
             STYLE_CHANGED,
             serde_json::json!({ "account_id": account_id }),
         );
+    })
+}
+
+/// The spam filter's `on_moved` hook: `spam-moved` with the account id, the activity event (the
+/// open activity page reloads) and, when the sound switch is on, the sound. The setting is read
+/// off the async thread.
+pub fn spam_hook(app: AppHandle, db: Db) -> Arc<dyn Fn(i64) + Send + Sync> {
+    Arc::new(move |account_id| {
+        let _ = app.emit(SPAM_MOVED, account_id);
+        let _ = app.emit(ACTIVITY_CHANGED, ());
+        let db = db.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if db.read(settings::get_spam_sound).unwrap_or(false) {
+                sound::play_spam();
+            }
+        });
+    })
+}
+
+/// The spam filter's `on_rated` hook: `spam-rated` with the account id, so the list of the
+/// latest ratings follows ratings that move nothing.
+pub fn spam_rated_hook(app: AppHandle) -> Arc<dyn Fn(i64) + Send + Sync> {
+    Arc::new(move |account_id| {
+        let _ = app.emit(SPAM_RATED, account_id);
     })
 }
 

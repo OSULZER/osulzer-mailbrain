@@ -1,4 +1,4 @@
-//! The folder the user chooses for trash, archive, drafts or sent.
+//! The folder the user chooses for trash, archive, drafts, sent or junk.
 
 use mailbrain_core::db::accounts;
 use mailbrain_core::db::folders::{self, FolderRole, OVERRIDABLE_ROLES};
@@ -14,12 +14,13 @@ use crate::commands::{blocking_msg, user_error};
 const FOLDER_GONE: &str = "folder gone";
 const FOLDER_NOT_CHOOSABLE: &str = "folder not choosable";
 
-/// Whether a folder with `folder_role` may serve as the folder for `role`: never INBOX or
-/// junk; a trash folder only as the trash.
+/// Whether a folder with `folder_role` may serve as the folder for `role`: never INBOX; a
+/// trash folder only as the trash, a junk folder only as the junk folder.
 fn choosable(role: FolderRole, folder_role: Option<FolderRole>) -> bool {
     match folder_role {
-        Some(FolderRole::Inbox | FolderRole::Junk) => false,
+        Some(FolderRole::Inbox) => false,
         Some(FolderRole::Trash) => role == FolderRole::Trash,
+        Some(FolderRole::Junk) => role == FolderRole::Junk,
         _ => true,
     }
 }
@@ -60,7 +61,7 @@ fn apply_folder_role(
     account_settings(db, account_id)
 }
 
-/// Chooses the folder for trash, archive, drafts or sent; `folder_id` `None` returns to
+/// Chooses the folder for trash, archive, drafts, sent or junk; `folder_id` `None` returns to
 /// automatic detection.
 #[tauri::command]
 pub async fn set_folder_role(
@@ -113,7 +114,7 @@ mod tests {
             .unwrap();
         let s = account_settings(&db, id).unwrap();
         assert!(s.folders.iter().all(|f| f.path != "[Gmail]/Markiert"));
-        assert_eq!(s.folders.len(), 4);
+        assert_eq!(s.folders.len(), 5);
         assert_eq!(
             apply_folder_role(&db, id, "archive", Some(flagged)).unwrap_err(),
             UiMessage::new(Code::FolderNotChoosable)
@@ -133,16 +134,23 @@ mod tests {
                 (FolderRole::Archive, FolderRoleSource::None),
                 (FolderRole::Drafts, FolderRoleSource::None),
                 (FolderRole::Sent, FolderRoleSource::None),
+                (FolderRole::Junk, FolderRoleSource::None),
             ]
         );
 
-        let [_, sent, archive, trash, _, _] = folders_fixture(&db, id);
+        let [_, sent, archive, trash, junk, _] = folders_fixture(&db, id);
         let s = account_settings(&db, id).unwrap();
-        // No INBOX, no junk.
+        // No INBOX.
         let paths: Vec<_> = s.folders.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(
             paths,
-            ["INBOX.Archiv", "INBOX.Projekte", "INBOX.Sent", "Trash"]
+            [
+                "INBOX.Archiv",
+                "INBOX.Projekte",
+                "INBOX.Sent",
+                "INBOX.Spam",
+                "Trash"
+            ]
         );
         assert_eq!(
             role_row(&s, FolderRole::Sent),
@@ -160,6 +168,11 @@ mod tests {
         assert_eq!(role_row(&s, FolderRole::Archive).folder_id, Some(archive));
         assert_eq!(role_row(&s, FolderRole::Trash).folder_id, Some(trash));
         assert_eq!(role_row(&s, FolderRole::Drafts).folder_id, None);
+        assert_eq!(role_row(&s, FolderRole::Junk).folder_id, Some(junk));
+        assert_eq!(
+            role_row(&s, FolderRole::Junk).source,
+            FolderRoleSource::Name
+        );
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["folder_roles"][0]["role"], json!("trash"));
         assert_eq!(json["folder_roles"][0]["source"], json!("name"));
@@ -196,8 +209,15 @@ mod tests {
                 source: FolderRoleSource::Server,
             }
         );
-        // The trash folder is fine as trash.
+        // The trash folder is fine as trash, a junk folder as junk.
         apply_folder_role(&db, id, "trash", Some(trash)).unwrap();
+        let s = apply_folder_role(&db, id, "junk", Some(junk)).unwrap();
+        assert_eq!(
+            role_row(&s, FolderRole::Junk).source,
+            FolderRoleSource::Override
+        );
+        let s = apply_folder_role(&db, id, "junk", Some(projekte)).unwrap();
+        assert_eq!(role_row(&s, FolderRole::Junk).folder_id, Some(projekte));
 
         let refused = UiMessage::new(Code::FolderNotChoosable);
         for (role, folder) in [
@@ -205,6 +225,9 @@ mod tests {
             ("trash", junk),
             ("archive", trash),
             ("sent", trash),
+            ("sent", junk),
+            ("junk", inbox),
+            ("junk", trash),
         ] {
             assert_eq!(
                 apply_folder_role(&db, id, role, Some(folder)).unwrap_err(),
@@ -218,7 +241,7 @@ mod tests {
                 UiMessage::new(Code::FolderGone)
             );
         }
-        for role in ["inbox", "junk", "x", ""] {
+        for role in ["inbox", "x", ""] {
             assert_eq!(
                 apply_folder_role(&db, id, role, Some(projekte)).unwrap_err(),
                 UiMessage::new(Code::FolderRole),

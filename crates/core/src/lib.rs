@@ -12,6 +12,7 @@ pub mod query;
 pub mod secrets;
 pub mod signature_file;
 pub mod signature_import;
+pub mod spam;
 pub mod status;
 pub mod style;
 pub mod sync;

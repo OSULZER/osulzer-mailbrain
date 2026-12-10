@@ -1,16 +1,16 @@
-//! Style guide and LLM endpoint commands. Errors are short German messages. Generation runs
+//! Style guide commands. Errors are short German messages. Generation runs
 //! as a background job per (account, register); the windows follow it through `style-changed`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use mailbrain_core::db::llm_servers::{self, Task};
 use mailbrain_core::db::settings::{self, Generator};
 use mailbrain_core::db::style_guides::{self, ConfirmedEdit, StyleGuide, STYLE_GUIDE_MAX_CHARS};
 use mailbrain_core::db::{accounts, activity};
 use mailbrain_core::i18n::message::{Code, UiMessage};
-use mailbrain_core::llm::{self, Endpoint, LlmError};
-use mailbrain_core::secrets::{SecretStore, LLM_API_KEY};
+use mailbrain_core::secrets::SecretStore;
 use mailbrain_core::style::generate::{generate_with_progress, Progress};
 use mailbrain_core::style::Register;
 use mailbrain_core::util::unix_now;
@@ -20,9 +20,6 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::{blocking_msg, user_error, AppState};
 use crate::events;
-
-const TEST_PROMPT: &str = "Antworte nur mit OK.";
-const TEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub const STATE_RUNNING: &str = "running";
 pub const STATE_DONE: &str = "done";
@@ -146,23 +143,10 @@ pub fn forget_account(jobs: &StyleJobs, account_id: i64) {
 pub struct StyleSettings {
     /// `agent` or `endpoint`.
     pub generator: &'static str,
-    /// Base URL and model are set.
+    /// The style task has a server and a model.
     pub endpoint_ready: bool,
     pub guides: Vec<StyleGuide>,
     pub jobs: Vec<JobView>,
-}
-
-#[derive(Serialize, Debug, Clone, PartialEq)]
-pub struct LlmSettings {
-    pub base_url: Option<String>,
-    pub model: Option<String>,
-    /// Whether a key is stored; the key itself never leaves the keyring.
-    pub has_api_key: bool,
-    /// The host is local or in a private network, so mails stay in the network.
-    pub is_private: bool,
-    pub char_budget: u32,
-    /// Requests ask the model not to think first.
-    pub no_thinking: bool,
 }
 
 fn generator_name(g: Generator) -> &'static str {
@@ -180,8 +164,7 @@ pub(super) fn read_style_settings(
     let (generator, ready, guides) = db
         .read(|c| {
             accounts::get(c, account_id)?;
-            let ready =
-                settings::get_llm_base_url(c)?.is_some() && settings::get_llm_model(c)?.is_some();
+            let ready = llm_servers::assignment(c, Task::Style)?.is_some();
             Ok((
                 settings::get_style_generator(c, account_id)?,
                 ready,
@@ -273,8 +256,7 @@ fn start_jobs(
     let (ready, guides) = db
         .read(|c| {
             accounts::get(c, account_id)?;
-            let ready =
-                settings::get_llm_base_url(c)?.is_some() && settings::get_llm_model(c)?.is_some();
+            let ready = llm_servers::assignment(c, Task::Style)?.is_some();
             Ok((ready, style_guides::list(c, account_id)?))
         })
         .map_err(|e| user_error(&e))?;
@@ -333,14 +315,15 @@ fn finish_job(
     }
 }
 
-/// Writes one activity row for a finished generation: the endpoint URL and model, never the
-/// key. A failed write is not the job's error and is dropped.
+/// Writes one activity row for a finished generation: the style task's server URL and model,
+/// never the key. A failed write is not the job's error and is dropped.
 fn log_generation(db: &Db, account_id: i64, register: Register, ok: bool, summary: &UiMessage) {
     let _ = db.write(|tx| {
+        let task = llm_servers::endpoint_for(tx, Task::Style)?;
         let params = serde_json::json!({
             "register": register.as_str(),
-            "base_url": settings::get_llm_base_url(tx)?,
-            "model": settings::get_llm_model(tx)?,
+            "base_url": task.as_ref().map(|t| &t.base_url),
+            "model": task.as_ref().map(|t| &t.model),
         });
         activity::append(
             tx,
@@ -528,161 +511,6 @@ pub async fn generate_style_guides(
     blocking_msg(move || read_style_settings(&db, &jobs, account_id)).await
 }
 
-fn read_llm_settings(db: &Db, secrets: &dyn SecretStore) -> Result<LlmSettings, UiMessage> {
-    let (base_url, model, char_budget, no_thinking) = db
-        .read(|c| {
-            Ok((
-                settings::get_llm_base_url(c)?,
-                settings::get_llm_model(c)?,
-                settings::get_style_char_budget(c)?,
-                settings::get_llm_no_thinking(c)?,
-            ))
-        })
-        .map_err(|e| user_error(&e))?;
-    let has_api_key = secrets
-        .get_secret(LLM_API_KEY)
-        .map_err(|_| UiMessage::new(Code::LlmKeyRead))?
-        .is_some_and(|k| !k.is_empty());
-    Ok(LlmSettings {
-        is_private: base_url.as_deref().is_some_and(llm::is_private_host),
-        base_url,
-        model,
-        has_api_key,
-        char_budget,
-        no_thinking,
-    })
-}
-
-fn apply_llm_settings(
-    db: &Db,
-    secrets: &dyn SecretStore,
-    base_url: Option<String>,
-    model: Option<String>,
-    char_budget: u32,
-    no_thinking: bool,
-) -> Result<LlmSettings, UiMessage> {
-    let url = match base_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-        Some(u) => Some(llm::normalize_base_url(u).map_err(|e| match e {
-            LlmError::InvalidUrl => UiMessage::new(Code::LlmUrlExample),
-            e => e.message(),
-        })?),
-        None => None,
-    };
-    db.write(|tx| {
-        settings::set_llm_base_url(tx, url.as_deref())?;
-        settings::set_llm_model(tx, model.as_deref())?;
-        settings::set_llm_no_thinking(tx, no_thinking)?;
-        settings::set_style_char_budget(tx, char_budget)
-    })
-    .map_err(|e| match e {
-        Error::Invalid(_) => UiMessage::new(Code::LlmBudget)
-            .with("min", *settings::STYLE_CHAR_BUDGET_RANGE.start())
-            .with("max", *settings::STYLE_CHAR_BUDGET_RANGE.end()),
-        e => user_error(&e),
-    })?;
-    read_llm_settings(db, secrets)
-}
-
-fn apply_llm_api_key(
-    db: &Db,
-    secrets: &dyn SecretStore,
-    key: Option<String>,
-) -> Result<LlmSettings, UiMessage> {
-    match key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-        Some(k) => secrets.set_secret(LLM_API_KEY, k),
-        None => secrets.delete_secret(LLM_API_KEY),
-    }
-    .map_err(|_| UiMessage::new(Code::LlmKeyStore))?;
-    read_llm_settings(db, secrets)
-}
-
-/// The saved endpoint; `need_model` is false for listing the models.
-fn saved_endpoint(
-    db: &Db,
-    secrets: &dyn SecretStore,
-    need_model: bool,
-) -> Result<Endpoint, UiMessage> {
-    let (base_url, model, no_thinking) = db
-        .read(|c| {
-            Ok((
-                settings::get_llm_base_url(c)?,
-                settings::get_llm_model(c)?,
-                settings::get_llm_no_thinking(c)?,
-            ))
-        })
-        .map_err(|e| user_error(&e))?;
-    let base_url = base_url.ok_or_else(|| UiMessage::new(Code::LlmNeedUrl))?;
-    let model = match model {
-        Some(m) => m,
-        None if !need_model => String::new(),
-        None => return Err(UiMessage::new(Code::StyleNoEndpoint)),
-    };
-    let api_key = secrets
-        .get_secret(LLM_API_KEY)
-        .map_err(|_| UiMessage::new(Code::LlmKeyRead))?
-        .filter(|k| !k.is_empty());
-    Ok(Endpoint {
-        base_url,
-        model,
-        api_key,
-        no_thinking,
-    })
-}
-
-#[tauri::command]
-pub async fn get_llm_settings(state: State<'_, AppState>) -> Result<LlmSettings, UiMessage> {
-    let (db, secrets) = (state.db.clone(), state.secrets.clone());
-    blocking_msg(move || read_llm_settings(&db, secrets.as_ref())).await
-}
-
-#[tauri::command]
-pub async fn set_llm_settings(
-    base_url: Option<String>,
-    model: Option<String>,
-    char_budget: u32,
-    no_thinking: bool,
-    state: State<'_, AppState>,
-) -> Result<LlmSettings, UiMessage> {
-    let (db, secrets) = (state.db.clone(), state.secrets.clone());
-    blocking_msg(move || {
-        apply_llm_settings(
-            &db,
-            secrets.as_ref(),
-            base_url,
-            model,
-            char_budget,
-            no_thinking,
-        )
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn set_llm_api_key(
-    key: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<LlmSettings, UiMessage> {
-    let (db, secrets) = (state.db.clone(), state.secrets.clone());
-    blocking_msg(move || apply_llm_api_key(&db, secrets.as_ref(), key)).await
-}
-
-#[tauri::command]
-pub async fn list_llm_models(state: State<'_, AppState>) -> Result<Vec<String>, UiMessage> {
-    let (db, secrets) = (state.db.clone(), state.secrets.clone());
-    let ep = blocking_msg(move || saved_endpoint(&db, secrets.as_ref(), false)).await?;
-    llm::list_models(&ep).await.map_err(|e| e.message())
-}
-
-#[tauri::command]
-pub async fn test_llm_endpoint(state: State<'_, AppState>) -> Result<UiMessage, UiMessage> {
-    let (db, secrets) = (state.db.clone(), state.secrets.clone());
-    let ep = blocking_msg(move || saved_endpoint(&db, secrets.as_ref(), true)).await?;
-    llm::chat(&ep, TEST_PROMPT, TEST_PROMPT, TEST_TIMEOUT)
-        .await
-        .map_err(|e| e.message())?;
-    Ok(UiMessage::new(Code::LlmTestOk).with("model", ep.model))
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -690,6 +518,7 @@ mod tests {
     use mailbrain_core::db::accounts::{ImapSecurity, NewAccount};
     use mailbrain_core::db::activity;
     use mailbrain_core::db::folders::{self, FolderRole};
+    use mailbrain_core::db::llm_servers::{self, Assignment, Task};
     use mailbrain_core::db::messages::{self, NewMessage};
     use mailbrain_core::llm::mock::{Mock, Reply};
     use mailbrain_core::secrets::MemoryStore;
@@ -710,12 +539,22 @@ mod tests {
         (db, id)
     }
 
-    fn set_endpoint(db: &Db, base_url: &str) {
+    /// Adds a server and assigns it to the style task; returns the server's keyring name.
+    fn set_endpoint(db: &Db, base_url: &str) -> String {
         db.write(|c| {
-            settings::set_llm_base_url(c, Some(base_url))?;
-            settings::set_llm_model(c, Some("model-x"))
+            let s = llm_servers::add(c, "Server", base_url, 1)?;
+            llm_servers::assign(
+                c,
+                Task::Style,
+                Some(&Assignment {
+                    server_id: s.id,
+                    model: "model-x".into(),
+                    no_thinking: false,
+                }),
+            )?;
+            Ok(s.key_ref)
         })
-        .unwrap();
+        .unwrap()
     }
 
     /// Six formal sent mails with indexed text, enough for a guide.
@@ -765,10 +604,21 @@ mod tests {
         assert_eq!(s.generator, "endpoint");
         assert!(s.guides.is_empty() && s.jobs.is_empty());
 
-        db.write(|c| settings::set_llm_base_url(c, Some("http://localhost:1234/v1")))
+        // A server alone is not enough, and a spam assignment is not the style task.
+        let server = db
+            .write(|c| llm_servers::add(c, "Local", "http://localhost:1234/v1", 1))
+            .unwrap();
+        let asg = Assignment {
+            server_id: server.id,
+            model: "m".into(),
+            no_thinking: false,
+        };
+        assert!(!read_style_settings(&db, &j, id).unwrap().endpoint_ready);
+        db.write(|c| llm_servers::assign(c, Task::Spam, Some(&asg)))
             .unwrap();
         assert!(!read_style_settings(&db, &j, id).unwrap().endpoint_ready);
-        db.write(|c| settings::set_llm_model(c, Some("m"))).unwrap();
+        db.write(|c| llm_servers::assign(c, Task::Style, Some(&asg)))
+            .unwrap();
         assert!(read_style_settings(&db, &j, id).unwrap().endpoint_ready);
 
         let s = apply_generator(&db, &j, id, "agent").unwrap();
@@ -878,62 +728,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn llm_settings_normalize_url_and_never_expose_the_key() {
-        let (db, _) = setup();
-        let store = MemoryStore::default();
-        let s = apply_llm_settings(
-            &db,
-            &store,
-            Some(" http://192.168.1.10:1234/v1/ ".into()),
-            Some("m".into()),
-            30_000,
-            true,
-        )
-        .unwrap();
-        assert_eq!(s.base_url.as_deref(), Some("http://192.168.1.10:1234/v1"));
-        assert!(s.is_private && !s.has_api_key && s.no_thinking);
-        assert!(saved_endpoint(&db, &store, true).unwrap().no_thinking);
-
-        let s = apply_llm_api_key(&db, &store, Some("sk-secret".into())).unwrap();
-        assert!(s.has_api_key);
-        assert!(!serde_json::to_string(&s).unwrap().contains("sk-secret"));
-        let s = apply_llm_api_key(&db, &store, Some("".into())).unwrap();
-        assert!(!s.has_api_key);
-
-        assert_eq!(
-            apply_llm_settings(&db, &store, Some("kaputt".into()), None, 30_000, false)
-                .unwrap_err(),
-            UiMessage::new(Code::LlmUrlExample)
-        );
-        assert_eq!(
-            apply_llm_settings(&db, &store, None, None, 10, false).unwrap_err(),
-            UiMessage::new(Code::LlmBudget)
-                .with("min", 5_000)
-                .with("max", 200_000)
-        );
-        let s = apply_llm_settings(&db, &store, None, None, 30_000, false).unwrap();
-        assert_eq!((s.base_url, s.model, s.is_private), (None, None, false));
-        assert!(!s.no_thinking);
-    }
-
-    #[test]
-    fn saved_endpoint_needs_url_and_for_chat_a_model() {
-        let (db, _) = setup();
-        let store = MemoryStore::default();
-        assert_eq!(
-            saved_endpoint(&db, &store, false).unwrap_err(),
-            UiMessage::new(Code::LlmNeedUrl)
-        );
-        db.write(|c| settings::set_llm_base_url(c, Some("http://localhost:1/v1")))
-            .unwrap();
-        assert!(saved_endpoint(&db, &store, false).is_ok());
-        assert_eq!(
-            saved_endpoint(&db, &store, true).unwrap_err(),
-            UiMessage::new(Code::StyleNoEndpoint)
-        );
-    }
-
     #[tokio::test]
     async fn job_runs_to_done_and_reports_each_step() {
         let mock = Mock::start(Reply::chat("## Anrede\nSehr geehrte")).await;
@@ -981,10 +775,10 @@ mod tests {
     async fn job_writes_activity_row_per_register_without_key() {
         let mock = Mock::start(Reply::chat("## Anrede\nSehr geehrte")).await;
         let (db, id) = setup();
-        set_endpoint(&db, &mock.base_url);
+        let key_ref = set_endpoint(&db, &mock.base_url);
         seed_sent(&db, id);
         let store = MemoryStore::default();
-        store.set_secret(LLM_API_KEY, "sk-geheim").unwrap();
+        store.set_secret(&key_ref, "sk-geheim").unwrap();
         let j = jobs();
         let todo = start_jobs(&db, &j, id, &[Register::Formal, Register::Personal], false).unwrap();
         run_jobs(

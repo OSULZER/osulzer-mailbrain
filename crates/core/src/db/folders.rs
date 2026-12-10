@@ -79,11 +79,12 @@ pub enum RoleSource {
 }
 
 /// The roles the user can assign a folder to.
-pub const OVERRIDABLE_ROLES: [FolderRole; 4] = [
+pub const OVERRIDABLE_ROLES: [FolderRole; 5] = [
     FolderRole::Trash,
     FolderRole::Archive,
     FolderRole::Drafts,
     FolderRole::Sent,
+    FolderRole::Junk,
 ];
 
 /// Whether the sync stores the mails of a folder with this role: not for junk and trash
@@ -558,15 +559,19 @@ mod tests {
     }
 
     #[test]
-    fn only_four_roles_can_be_overridden() {
+    fn only_five_roles_can_be_overridden() {
         let (db, a) = setup();
         db.write(|c| {
-            for role in [FolderRole::Inbox, FolderRole::Junk] {
-                assert!(matches!(
-                    set_role_override(c, a, role, Some("X")),
-                    Err(Error::Invalid(_))
-                ));
-            }
+            assert_eq!(OVERRIDABLE_ROLES.len(), 5);
+            set_role_override(c, a, FolderRole::Junk, Some("Spam"))?;
+            assert_eq!(
+                role_override(c, a, FolderRole::Junk)?.as_deref(),
+                Some("Spam")
+            );
+            assert!(matches!(
+                set_role_override(c, a, FolderRole::Inbox, Some("X")),
+                Err(Error::Invalid(_))
+            ));
             Ok(())
         })
         .unwrap();

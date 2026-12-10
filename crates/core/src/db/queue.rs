@@ -8,6 +8,7 @@ pub const STAGE_TEXT: &str = "text";
 pub const STAGE_INDEX: &str = "index";
 pub const STAGE_EMBED: &str = "embed";
 pub const STAGE_EXTRACT: &str = "extract";
+pub const STAGE_SPAM: &str = "spam";
 pub const MAX_ATTEMPTS: u32 = 5;
 
 /// Idempotent: an existing entry for the same object and stage is kept.

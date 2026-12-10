@@ -16,7 +16,7 @@ type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
 const KEYS: Key[] = ['level', 'sender', 'smtp', 'folders', 'signatures', 'recipients', 'instructions', 'keyword', 'agent_keyword'];
 export interface AccountPage {
-  id: 'connection' | 'rights' | 'signatures' | 'folders' | 'instructions' | 'style' | 'keyword';
+  id: 'connection' | 'rights' | 'signatures' | 'folders' | 'instructions' | 'style' | 'keyword' | 'spam';
   /** The menu and title text, in the current language. */
   label(): string;
   sections: AccountSectionKey[];
@@ -30,6 +30,8 @@ export const ACCOUNT_PAGES: AccountPage[] = [
   { id: 'instructions', label: () => t('account.page_instructions'), sections: ['instructions'] },
   { id: 'style', label: () => t('account.page_style'), sections: [] },
   { id: 'keyword', label: () => t('account.page_keyword'), sections: ['keyword', 'agent_keyword'] },
+  // Its own mount (settings/account-spam.ts), like the style page.
+  { id: 'spam', label: () => t('account.page_spam'), sections: [] },
 ];
 
 const SLICES: Record<Key, (s: AccountSettings) => unknown> = {

@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::*;
 use crate::db::activity::{ActivityDetail, Kind, NewActivity, CLIENT_USER};
+use crate::db::spam;
 
 /// Finds the UID of the mail an undo of a move acts on: the stored one when its UIDVALIDITY
 /// is still current, else by Message-ID. `HEADER` is a substring search: one hit is used;
@@ -67,19 +68,22 @@ impl ActionService {
     /// Reverses a move/archive/trash or a flag change (app only; the user acts, so no
     /// permission level applies). Refused when the mail is no longer where the action left it.
     /// Writes the `undo` activity row itself (client `user`, `{"undo_of": id}`), on
-    /// success and on refusal; `now` is its timestamp and decides the undo window.
+    /// success and on refusal; `now` is its timestamp and decides the undo window. Undoing a
+    /// move of the spam filter also takes it back (`db::spam::take_back_by_activity`).
     pub async fn undo(&self, activity_id: i64, now: i64) -> Result<ActionOutcome, ActionRefusal> {
         // Only this lookup's `NotFound` means the entry is unknown.
-        let data = match self
+        let (data, spam_move) = match self
             .read(move |c| activity::get(c, activity_id, now))
             .await
             .map_err(|e| match e {
                 ActionRefusal::NotFound => ActionRefusal::UndoEntryUnknown,
                 other => other,
             })
-            .and_then(undo_data)
-        {
-            Ok(data) => data,
+            .and_then(|detail| {
+                let spam_move = detail.entry.tool == crate::spam::TOOL;
+                undo_data(detail).map(|data| (data, spam_move))
+            }) {
+            Ok(found) => found,
             Err(refusal) => {
                 let r = Err(refusal);
                 // A failed log write cannot make a refusal worse; it is still returned.
@@ -90,6 +94,14 @@ impl ActionService {
         let (account_id, message_id) = ids(&data);
         let _guard = self.lock(account_id).await;
         let r = self.undo_locked(activity_id, now, data).await;
+        if spam_move && r.is_ok() {
+            // The mail is back; its sender is known from now on. The move is done either way:
+            // a failed write only loses that memory, and a new copy of the mail is still
+            // recognised by its Message-ID (`spam_moves`).
+            let _ = self
+                .write(move |c| spam::take_back_by_activity(c, activity_id))
+                .await;
+        }
         let logged = self
             .log_undo(activity_id, now, Some(account_id), Some(message_id), &r)
             .await;

@@ -20,6 +20,7 @@ use mailbrain_core::index::embed::{ModelState, SharedEmbedder};
 use mailbrain_core::index::service::IndexService;
 use mailbrain_core::query::read::{self, IndexStatus};
 use mailbrain_core::secrets::SecretStore;
+use mailbrain_core::spam::service::SpamFilter;
 use mailbrain_core::status::{self, AccountStatus};
 use mailbrain_core::sync::imap_source::{ImapConfig, ImapOverview, ImapSource};
 use mailbrain_core::sync::supervisor::Supervisor;
@@ -33,8 +34,12 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::events;
 
+#[path = "commands_llm.rs"]
+pub mod llm_commands;
 #[path = "commands_settings/mod.rs"]
 pub mod settings_commands;
+#[path = "commands_spam.rs"]
+pub mod spam_commands;
 #[path = "commands_style.rs"]
 pub mod style_commands;
 
@@ -56,6 +61,8 @@ pub struct AppState {
     /// keep app and agent actions on the same account from interleaving.
     pub actions: Arc<ActionService>,
     pub index: IndexService,
+    /// The spam filter worker (woken by the same change signal as the index).
+    pub spam: SpamFilter,
     /// `None` when the bind failed or after shutdown.
     pub mcp: Mutex<Option<McpServer>>,
     pub overview: OverviewSource,
@@ -68,13 +75,15 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// MCP server first (no new calls), then the index service, then the sync loops.
+    /// MCP server first (no new calls), then the spam filter (it may be recording a move), then
+    /// the index service, then the sync loops.
     pub async fn shutdown(&self) {
         let mcp = self.mcp.lock().unwrap_or_else(|e| e.into_inner()).take();
         let all = async {
             if let Some(server) = mcp {
                 server.shutdown().await;
             }
+            self.spam.shutdown().await;
             self.index.shutdown().await;
             self.supervisor.shutdown().await;
         };

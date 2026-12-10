@@ -10,7 +10,7 @@ vi.mock('./api', async (importOriginal) => {
       ...real.api,
       getStatus: m(), getAccountSettings: m(), getAccountAccess: m(), setDisplayName: m(),
       addAllowedRecipient: m(), getAttachmentSettings: m(), getInstructionsSettings: m(),
-      removeAccount: m(), addAccount: m(), getLlmSettings: m(),
+      removeAccount: m(), addAccount: m(), listLlmServers: m(), getLlmTasks: m(),
     },
   };
 });
@@ -65,7 +65,8 @@ beforeEach(() => {
     max_mb: 25, save_dir: null, default_save_dir: 'C:\\x', cache_bytes: 0, cache_limit_bytes: 1,
   });
   vi.mocked(api.getInstructionsSettings).mockResolvedValue({ general: null });
-  vi.mocked(api.getLlmSettings).mockResolvedValue({ base_url: null, model: null, has_api_key: false, is_private: true, char_budget: 30000, no_thinking: false });
+  vi.mocked(api.listLlmServers).mockResolvedValue([]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue({ style: null, spam: null, char_budget: 30000 });
 });
 
 async function open(onChanged = vi.fn()) {
@@ -127,8 +128,8 @@ test('the account choice at the top decides whose pages the menu shows', async (
   expect([...nav(root).querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Allgemein', 'Konten', 'anna@b.at']);
   const groupsOf = [...nav(root).querySelectorAll('.settings-nav-group')]
     .map((g) => [...g.querySelectorAll('button')].map((b) => b.textContent));
-  const seven = ['Verbindung & Absender', 'Rechte & Empfänger', 'Signaturen', 'Ordner', 'Anweisungen', 'Schreibstil', 'Bearbeitet-Markierung'];
-  expect(groupsOf).toEqual([['Sprache', 'Start', 'Updates', 'Anhänge', 'Anweisungen für Agents', 'Sprachmodell'], ['Konten verwalten'], seven]);
+  const pages = ['Verbindung & Absender', 'Rechte & Empfänger', 'Signaturen', 'Ordner', 'Anweisungen', 'Schreibstil', 'Bearbeitet-Markierung', 'Spam-Filter'];
+  expect(groupsOf).toEqual([['Sprache', 'Start', 'Updates', 'Anhänge', 'Anweisungen für Agents', 'Sprachmodelle'], ['Konten verwalten'], pages]);
   expect(nav(root).querySelector('#set-nav-8-keyword')).toBeNull();
   expect(current(root)).toBe('set-nav-accounts');
   expect(nav(root).querySelectorAll('[aria-current]')).toHaveLength(1);
@@ -448,7 +449,7 @@ test('opening the settings loads no app-wide page until it is chosen', async () 
   const { root } = await open();
   expect(api.getAttachmentSettings).not.toHaveBeenCalled();
   expect(api.getInstructionsSettings).not.toHaveBeenCalled();
-  expect(api.getLlmSettings).not.toHaveBeenCalled();
+  expect(api.listLlmServers).not.toHaveBeenCalled();
   root.querySelector<HTMLElement>('#set-nav-attachments')!.click();
   await settle();
   expect(api.getAttachmentSettings).toHaveBeenCalledTimes(1);
@@ -458,5 +459,5 @@ test('opening the settings loads no app-wide page until it is chosen', async () 
   root.querySelector<HTMLElement>('#set-nav-attachments')!.click();
   await settle();
   expect(api.getAttachmentSettings).toHaveBeenCalledTimes(1);
-  expect(api.getLlmSettings).toHaveBeenCalledTimes(1);
+  expect(api.listLlmServers).toHaveBeenCalledTimes(1);
 });

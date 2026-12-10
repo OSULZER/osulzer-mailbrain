@@ -407,3 +407,96 @@ test('reports the newest id of the unfiltered list, not of a filtered one', asyn
   await settle();
   expect(onNewest).toHaveBeenLastCalledWith(9);
 });
+
+const spamEntry = (id: number, over: Partial<ActivityEntry> = {}) =>
+  entry(id, {
+    kind: 'write', tool: 'spam_filter', client_name: 'Mailbrain', message_id: 9,
+    params_json: JSON.stringify({ from: 'x@bad.com', subject: 'Gewinn', reason: 'Ein Lockangebot.' }),
+    result: { code: 'moved_to_spam' }, undo_available: true, ...over,
+  });
+
+test('a spam filter row shows sender, subject and reason from its parameters and offers "Kein Spam"', async () => {
+  const { root } = await open([spamEntry(5)]);
+  const item = root.querySelector<HTMLElement>('li.entry')!;
+  expect(item.textContent).toContain('x@bad.com – Gewinn');
+  expect(item.querySelector('.entry-reason')!.textContent).toBe('Begründung: Ein Lockangebot.');
+  expect(item.textContent).toContain('In den Spam-Ordner verschoben');
+  expect(button(item, 'Rückgängig')).toBeUndefined();
+  // The mail is gone locally: the row does not open it.
+  expect(item.querySelector('button.entry-open')).toBeNull();
+
+  vi.mocked(api.undoAction).mockResolvedValue({ code: 'undone' });
+  button(item, 'Kein Spam').click();
+  expect(api.undoAction).not.toHaveBeenCalled();
+  expect(root.textContent).toContain('Mail zurück in den Posteingang legen?');
+  vi.mocked(api.listActivity).mockResolvedValue([spamEntry(5, { undo_available: false, undone: true })]);
+  button(root, 'Ja, kein Spam').click();
+  await settle();
+  expect(api.undoAction).toHaveBeenCalledWith(5);
+  expect(root.querySelector('li.entry')!.textContent).toContain('rückgängig gemacht');
+});
+
+test('a spam filter row past the undo window says the mail is in the spam folder', async () => {
+  const { root } = await open([spamEntry(5, { undo_available: false })]);
+  const item = root.querySelector<HTMLElement>('li.entry')!;
+  expect(item.querySelector('.entry-undo')).toBeNull();
+  expect(item.querySelector('button')).toBeNull();
+  expect(item.textContent).toContain('liegt im Spam-Ordner');
+});
+
+test('a taken back spam filter row does not claim the mail is in the spam folder', async () => {
+  const { root } = await open([spamEntry(5, { undo_available: false, undone: true })]);
+  const item = root.querySelector<HTMLElement>('li.entry')!;
+  expect(item.textContent).toContain('rückgängig gemacht');
+  expect(item.textContent).not.toContain('liegt im Spam-Ordner');
+});
+
+test('unreadable spam filter parameters fall back to the stored mail fields', async () => {
+  const { root } = await open([spamEntry(5, { params_json: 'kaputt', message_from: 'a@b.at', message_subject: 'Hallo' })]);
+  const item = root.querySelector<HTMLElement>('li.entry')!;
+  expect(item.textContent).toContain('a@b.at – Hallo');
+  expect(item.querySelector('.entry-reason')).toBeNull();
+});
+
+test('spam filter texts are English', async () => {
+  setLanguage('en');
+  try {
+    const { root } = await open([spamEntry(5), spamEntry(4, { undo_available: false })]);
+    const items = [...root.querySelectorAll<HTMLElement>('li.entry')];
+    expect(items[0]!.querySelector('.entry-reason')!.textContent).toBe('Reason: Ein Lockangebot.');
+    expect(button(items[0]!, 'Not spam')).toBeDefined();
+    expect(items[1]!.textContent).toContain('is in the spam folder');
+    button(items[0]!, 'Not spam').click();
+    expect(root.textContent).toContain('Move the mail back to the inbox?');
+    expect(button(root, 'Yes, not spam')).toBeDefined();
+  } finally {
+    setLanguage('de');
+  }
+});
+
+test('a spam filter row with a score shows it before the reason', async () => {
+  const withScore = (score: unknown, reason?: string) =>
+    spamEntry(5, { params_json: JSON.stringify({ from: 'x@bad.com', subject: 'Gewinn', score, ...(reason ? { reason } : {}) }) });
+  let { root } = await open([withScore(92, 'Ein Lockangebot.')]);
+  expect(root.querySelector('.entry-reason')!.textContent).toBe('92 % – Ein Lockangebot.');
+  ({ root } = await open([withScore(92)]));
+  expect(root.querySelector('.entry-reason')!.textContent).toBe('92 %');
+  ({ root } = await open([withScore('92', 'Grund.')]));
+  expect(root.querySelector('.entry-reason')!.textContent).toBe('Begründung: Grund.');
+  ({ root } = await open([withScore(null)]));
+  expect(root.querySelector('.entry-reason')).toBeNull();
+});
+
+test('the score of a spam filter row is shown the same way in English', async () => {
+  setLanguage('en');
+  try {
+    const { root } = await open([
+      spamEntry(5, { params_json: JSON.stringify({ score: 85, reason: 'Looks fake.' }) }),
+      spamEntry(4, { params_json: JSON.stringify({ reason: 'Looks fake.' }) }),
+    ]);
+    const reasons = [...root.querySelectorAll('.entry-reason')].map((e) => e.textContent);
+    expect(reasons).toEqual(['85 % – Looks fake.', 'Reason: Looks fake.']);
+  } finally {
+    setLanguage('de');
+  }
+});

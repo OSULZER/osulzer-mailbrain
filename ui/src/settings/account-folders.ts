@@ -10,7 +10,7 @@ function roleStatus(r: FolderRoleSetting): string | null {
   return r.folder_path === null ? t('folders.none_found') : t('folders.detected', { path: r.folder_path });
 }
 
-/** The page „Ordner“: which folder serves as trash, archive, drafts and sent. */
+/** The page „Ordner“: which folder serves as trash, archive, drafts, sent and junk. */
 export function createFoldersSection(ctx: AccountContext): SectionBuilder {
   const { accountId, run, sectionError } = ctx;
 
@@ -23,8 +23,9 @@ export function createFoldersSection(ctx: AccountContext): SectionBuilder {
       const auto = el('option', undefined, t('folders.auto'));
       auto.value = '';
       select.append(auto);
-      // A trash folder is only offered for the trash.
-      for (const f of s.folders.filter((f) => f.role !== 'trash' || r.role === 'trash')) {
+      // A trash folder is only offered for the trash, a junk folder only for the junk role.
+      const offered = s.folders.filter((f) => (f.role !== 'trash' || r.role === 'trash') && (f.role !== 'junk' || r.role === 'junk'));
+      for (const f of offered) {
         const o = el('option', undefined, f.path);
         o.value = String(f.id);
         select.append(o);

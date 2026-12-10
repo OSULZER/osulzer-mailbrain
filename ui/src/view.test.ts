@@ -22,6 +22,8 @@ vi.mock('./api', async (importOriginal) => {
       getAccountSettings: vi.fn(),
       getAttachmentSettings: vi.fn(),
       getInstructionsSettings: vi.fn(),
+      getSpamToday: vi.fn(),
+      onSpamMoved: vi.fn(),
     },
   };
 });
@@ -65,6 +67,8 @@ beforeEach(() => {
   vi.mocked(api.listMcpClients).mockResolvedValue([]);
   vi.mocked(api.getStatus).mockResolvedValue([]);
   vi.mocked(api.onActivity).mockResolvedValue(() => {});
+  vi.mocked(api.getSpamToday).mockResolvedValue([]);
+  vi.mocked(api.onSpamMoved).mockResolvedValue(() => {});
   vi.mocked(api.getActivityUnseen).mockResolvedValue(0);
   vi.mocked(api.onIndex).mockImplementation(async (cb) => {
     indexCb = cb;

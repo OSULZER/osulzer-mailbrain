@@ -53,6 +53,17 @@ pub fn set_update_check(c: &Connection, on: bool) -> Result<()> {
     set_meta(c, UPDATE_CHECK, if on { "on" } else { "off" })
 }
 
+const SPAM_SOUND: &str = "spam.sound";
+
+/// Whether a sound plays when the spam filter moves mails; off unless set.
+pub fn get_spam_sound(c: &Connection) -> Result<bool> {
+    Ok(get_meta(c, SPAM_SOUND)?.as_deref() == Some("on"))
+}
+
+pub fn set_spam_sound(c: &Connection, on: bool) -> Result<()> {
+    set_meta(c, SPAM_SOUND, if on { "on" } else { "off" })
+}
+
 const AUTOSTART_INITIALIZED: &str = "autostart_initialized";
 
 /// Whether the first start of a release build already switched on the start at login (or tried
@@ -202,9 +213,6 @@ pub enum Generator {
     Endpoint,
 }
 
-const LLM_BASE_URL: &str = "llm.base_url";
-const LLM_MODEL: &str = "llm.model";
-const LLM_NO_THINKING: &str = "llm.no_thinking";
 const STYLE_CHAR_BUDGET: &str = "style.char_budget";
 pub const DEFAULT_STYLE_CHAR_BUDGET: u32 = 30_000;
 pub const STYLE_CHAR_BUDGET_RANGE: std::ops::RangeInclusive<u32> = 5_000..=200_000;
@@ -230,43 +238,6 @@ pub fn set_style_generator(c: &Connection, account_id: i64, g: Generator) -> Res
         Generator::Endpoint => "endpoint",
     };
     set_meta(c, &style_generator_key(account_id), v)
-}
-
-fn set_optional(c: &Connection, key: &str, value: Option<&str>) -> Result<()> {
-    match value.map(str::trim).filter(|v| !v.is_empty()) {
-        Some(v) => set_meta(c, key, v),
-        None => {
-            c.execute("DELETE FROM meta WHERE key = ?1", [key])?;
-            Ok(())
-        }
-    }
-}
-
-pub fn get_llm_base_url(c: &Connection) -> Result<Option<String>> {
-    Ok(get_meta(c, LLM_BASE_URL)?.filter(|v| !v.is_empty()))
-}
-
-/// `None` or an empty string clears the setting.
-pub fn set_llm_base_url(c: &Connection, url: Option<&str>) -> Result<()> {
-    set_optional(c, LLM_BASE_URL, url)
-}
-
-pub fn get_llm_model(c: &Connection) -> Result<Option<String>> {
-    Ok(get_meta(c, LLM_MODEL)?.filter(|v| !v.is_empty()))
-}
-
-/// `None` or an empty string clears the setting.
-pub fn set_llm_model(c: &Connection, model: Option<&str>) -> Result<()> {
-    set_optional(c, LLM_MODEL, model)
-}
-
-/// Whether requests ask the model not to think first; off unless set.
-pub fn get_llm_no_thinking(c: &Connection) -> Result<bool> {
-    Ok(get_meta(c, LLM_NO_THINKING)?.as_deref() == Some("1"))
-}
-
-pub fn set_llm_no_thinking(c: &Connection, on: bool) -> Result<()> {
-    set_optional(c, LLM_NO_THINKING, on.then_some("1"))
 }
 
 /// Character budget for the mails shown to the style generator; 30 000 unless set.
@@ -303,6 +274,16 @@ mod tests {
         })
         .unwrap();
         assert_eq!(db.read(get_ui_language).unwrap(), UiLanguage::System);
+    }
+
+    #[test]
+    fn spam_sound_defaults_off_and_round_trips() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(!db.read(get_spam_sound).unwrap());
+        db.write(|tx| set_spam_sound(tx, true)).unwrap();
+        assert!(db.read(get_spam_sound).unwrap());
+        db.write(|tx| set_spam_sound(tx, false)).unwrap();
+        assert!(!db.read(get_spam_sound).unwrap());
     }
 
     #[test]
@@ -380,29 +361,6 @@ mod tests {
             db.read(|c| get_style_generator(c, 2)).unwrap(),
             Generator::Endpoint
         );
-    }
-
-    #[test]
-    fn llm_settings_round_trip_and_clear() {
-        let db = Db::open_in_memory().unwrap();
-        assert_eq!(db.read(get_llm_base_url).unwrap(), None);
-        db.write(|tx| set_llm_base_url(tx, Some(" http://x/v1 ")))
-            .unwrap();
-        db.write(|tx| set_llm_model(tx, Some("m"))).unwrap();
-        assert_eq!(
-            db.read(get_llm_base_url).unwrap().as_deref(),
-            Some("http://x/v1")
-        );
-        assert_eq!(db.read(get_llm_model).unwrap().as_deref(), Some("m"));
-        db.write(|tx| set_llm_base_url(tx, Some(""))).unwrap();
-        db.write(|tx| set_llm_model(tx, None)).unwrap();
-        assert_eq!(db.read(get_llm_base_url).unwrap(), None);
-        assert_eq!(db.read(get_llm_model).unwrap(), None);
-        assert!(!db.read(get_llm_no_thinking).unwrap());
-        db.write(|tx| set_llm_no_thinking(tx, true)).unwrap();
-        assert!(db.read(get_llm_no_thinking).unwrap());
-        db.write(|tx| set_llm_no_thinking(tx, false)).unwrap();
-        assert!(!db.read(get_llm_no_thinking).unwrap());
     }
 
     #[test]

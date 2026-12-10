@@ -863,6 +863,140 @@ async fn archive_and_trash_move_to_the_role_folders() {
     );
 }
 
+/// Adds a `Spam` folder with the junk role (UIDVALIDITY 7) to the fixture account.
+fn add_junk(f: &Fx) -> i64 {
+    f.db.write(|c| {
+        let id = folders::upsert(c, f.acc, "Spam", Some(FolderRole::Junk))?;
+        folders::set_state(c, id, 7, None, 0)?;
+        Ok(id)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn move_to_junk_needs_the_junk_folder() {
+    let f = fx();
+    assert_eq!(
+        f.svc.move_to_junk(f.msg, None, &Grants::Unrestricted).await,
+        Err(ActionRefusal::NoFolder("junk"))
+    );
+    assert_eq!(f.state().connects, 0);
+}
+
+#[tokio::test]
+async fn move_to_junk_moves_to_the_junk_folder_whatever_rights_agents_have() {
+    let f = fx();
+    let junk = add_junk(&f);
+    // No agent has any level for the account: the app still moves.
+    f.level(0);
+    assert!(f.svc.move_to_junk(f.msg, None, &f.g()).await.is_err());
+    f.state().moves.push_back(Ok(Some((7, 55))));
+    let o = f
+        .svc
+        .move_to_junk(f.msg, None, &Grants::Unrestricted)
+        .await
+        .unwrap();
+    assert_eq!(o.summary, UiMessage::new(Code::MovedToSpam));
+    assert_eq!(o.result["folder_id"], json!(junk));
+    assert_eq!(o.result["from_folder_id"], json!(f.inbox));
+    assert!(o.undo.is_some());
+    assert_eq!(f.calls(), vec!["move INBOX 1 10 -> Spam"]);
+    assert_eq!(f.locations(), vec![(junk, 55, vec!["\\Answered".into()])]);
+}
+
+#[tokio::test]
+async fn undo_of_a_spam_filter_move_makes_the_sender_known() {
+    let f = fx();
+    add_junk(&f);
+    f.state().moves.push_back(Ok(Some((7, 55))));
+    let o = f
+        .svc
+        .move_to_junk(f.msg, None, &Grants::Unrestricted)
+        .await
+        .unwrap();
+    let now = unix_now();
+    let spam_row =
+        f.db.write(|c| {
+            let spam_row = activity::append(
+                c,
+                &NewActivity {
+                    ts: now,
+                    client_id: None,
+                    client_name: activity::CLIENT_APP,
+                    tool: crate::spam::TOOL,
+                    kind: Kind::Write,
+                    account_id: Some(o.account_id),
+                    message_id: o.message_id,
+                    params: &json!({}),
+                    ok: true,
+                    result: &o.summary,
+                    undo: o.undo.as_ref(),
+                },
+            )?;
+            crate::db::spam::record_move(
+                c,
+                &crate::db::spam::NewMove {
+                    account_id: f.acc,
+                    message_id_header: Some("<orig@y.com>"),
+                    from_addr: "anna@y.com",
+                    ts: now,
+                    activity_id: spam_row,
+                },
+            )?;
+            Ok(spam_row)
+        })
+        .unwrap();
+    let known = |f: &Fx| {
+        f.db.read(|c| crate::db::spam::is_known_sender(c, f.acc, "anna@y.com"))
+            .unwrap()
+    };
+    assert!(!known(&f));
+    f.svc.undo(spam_row, now).await.unwrap();
+    assert!(known(&f));
+    assert!(f.calls().contains(&"move Spam 7 55 -> INBOX".to_string()));
+    let taken_back: i64 =
+        f.db.read(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM spam_moves WHERE taken_back = 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(taken_back, 1);
+}
+
+#[tokio::test]
+async fn undo_of_another_tool_does_not_touch_the_spam_records() {
+    let f = fx();
+    add_junk(&f);
+    f.state().moves.push_back(Ok(Some((7, 55))));
+    let o = f
+        .svc
+        .move_to_junk(f.msg, None, &Grants::Unrestricted)
+        .await
+        .unwrap();
+    let id = f.log("move_email", &o);
+    f.db.write(|c| {
+        crate::db::spam::record_move(
+            c,
+            &crate::db::spam::NewMove {
+                account_id: f.acc,
+                message_id_header: Some("<orig@y.com>"),
+                from_addr: "anna@y.com",
+                ts: 1,
+                activity_id: id,
+            },
+        )
+    })
+    .unwrap();
+    f.svc.undo(id, unix_now()).await.unwrap();
+    let known =
+        f.db.read(|c| crate::db::spam::is_known_sender(c, f.acc, "anna@y.com"))
+            .unwrap();
+    assert!(!known);
+}
+
 #[tokio::test]
 async fn role_folders_follow_the_users_choice() {
     let f = fx();

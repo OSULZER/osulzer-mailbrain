@@ -221,9 +221,17 @@ async fn fx_with(migrate: bool) -> Fx {
             accounts::set_permission_level(c, acc, 2)?;
             // back to the schema of version 17: no grants table (018) and the processed mark
             // per mail (before 019), no agent keyword column (before 020) and no signature
-            // files (before 021)
+            // files (before 021) and no spam filter (before 022)
+            // and no model servers, spam threshold or ratings (before 023)
             c.execute_batch(
-                "ALTER TABLE accounts DROP COLUMN agent_keyword;
+                "DROP TABLE spam_ratings;
+                 DROP TABLE llm_tasks;
+                 DROP TABLE llm_servers;
+                 ALTER TABLE accounts DROP COLUMN spam_threshold;
+                 DROP TABLE spam_known_senders;
+                 DROP TABLE spam_moves;
+                 ALTER TABLE accounts DROP COLUMN spam_filter;
+                 ALTER TABLE accounts DROP COLUMN agent_keyword;
                  ALTER TABLE signatures DROP COLUMN file_path;
                  DROP TABLE client_account_access;
                  DROP TABLE processed;

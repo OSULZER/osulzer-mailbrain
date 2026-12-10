@@ -26,6 +26,8 @@ pub struct Endpoint {
     /// Asks the model not to think first (`chat_template_kwargs.enable_thinking: false`,
     /// understood by llama.cpp, vLLM and LM Studio; OpenAI rejects it, so it is a setting).
     pub no_thinking: bool,
+    /// Caps the length of the answer (`max_tokens`); `None` leaves it to the server.
+    pub max_tokens: Option<u32>,
 }
 
 impl std::fmt::Debug for Endpoint {
@@ -45,6 +47,9 @@ pub enum LlmError {
     Unreachable,
     #[error("endpoint timed out")]
     Timeout,
+    /// The connection was made, then closed or reset before the answer was complete.
+    #[error("connection to the endpoint broke off")]
+    ConnectionLost,
     #[error("endpoint rejected the API key")]
     Auth,
     #[error("endpoint answered HTTP {status}")]
@@ -81,6 +86,7 @@ impl LlmError {
             LlmError::InvalidUrl => m(Code::LlmInvalidUrl),
             LlmError::Unreachable => m(Code::LlmUnreachable),
             LlmError::Timeout => m(Code::LlmTimeout),
+            LlmError::ConnectionLost => m(Code::LlmConnectionLost),
             LlmError::Auth => m(Code::LlmAuth),
             LlmError::Http { status, body } if body.is_empty() => {
                 m(Code::LlmHttp).with("status", *status)
@@ -164,13 +170,17 @@ fn client(timeout: Duration) -> Result<Client, LlmError> {
         .map_err(|_| LlmError::Unreachable)
 }
 
+/// No connection made (refused, DNS, no route, connect timeout): `Unreachable`. Once connected,
+/// an expired time limit is `Timeout` and anything else (closed, reset) is `ConnectionLost`.
 fn map_send_error(e: reqwest::Error) -> LlmError {
-    if e.is_timeout() {
-        LlmError::Timeout
-    } else if e.is_builder() {
+    if e.is_builder() {
         LlmError::InvalidUrl
-    } else {
+    } else if e.is_connect() {
         LlmError::Unreachable
+    } else if e.is_timeout() {
+        LlmError::Timeout
+    } else {
+        LlmError::ConnectionLost
     }
 }
 
@@ -251,6 +261,9 @@ fn chat_request(
     if ep.no_thinking {
         body["chat_template_kwargs"] = json!({"enable_thinking": false});
     }
+    if let Some(n) = ep.max_tokens {
+        body["max_tokens"] = json!(n);
+    }
     let req = http.post(format!("{base}/chat/completions")).json(&body);
     authorize(req, ep)
 }
@@ -264,6 +277,27 @@ pub async fn chat(
 ) -> Result<String, LlmError> {
     let text = send(chat_request(client(timeout)?, ep, system, user, false)?).await?;
     parse_chat(&text)
+}
+
+/// Like [`chat`], but a request carrying the answer cap that the server refuses with HTTP 400
+/// is repeated once without it (some servers do not know `max_tokens`). Any other failure, or
+/// a second one, is returned as it is.
+pub async fn chat_capped(
+    ep: &Endpoint,
+    system: &str,
+    user: &str,
+    timeout: Duration,
+) -> Result<String, LlmError> {
+    match chat(ep, system, user, timeout).await {
+        Err(LlmError::Http { status: 400, .. }) if ep.max_tokens.is_some() => {
+            let uncapped = Endpoint {
+                max_tokens: None,
+                ..ep.clone()
+            };
+            chat(&uncapped, system, user, timeout).await
+        }
+        other => other,
+    }
 }
 
 /// How far a streamed answer has come: characters of the model's thinking (reasoning models
@@ -477,8 +511,14 @@ pub mod mock {
         },
         /// Reads the request and never answers.
         Never,
+        /// Reads the request and closes the connection without an answer (the client sees
+        /// an unreachable endpoint).
+        Hangup,
         /// Answers with a chat completion after a pause.
         ChatAfter { content: String, pause: Duration },
+        /// Answers HTTP 400 to a request that carries `max_tokens` and with a chat completion
+        /// to one that does not (a server that refuses the cap).
+        RefusesCap { content: String },
     }
 
     impl Reply {
@@ -587,17 +627,25 @@ pub mod mock {
 
     async fn handle(mut stream: TcpStream, reply: Reply, requests: Arc<Mutex<Vec<String>>>) {
         let req = read_request(&mut stream).await;
+        let capped = req.contains("max_tokens");
         requests.lock().unwrap().push(req);
         let reply = match reply {
             Reply::ChatAfter { content, pause } => {
                 tokio::time::sleep(pause).await;
                 Reply::chat(&content)
             }
+            Reply::RefusesCap { content } if !capped => Reply::chat(&content),
+            Reply::RefusesCap { .. } => Reply::Canned {
+                status: 400,
+                content_type: "application/json",
+                body: r#"{"error":{"message":"max_tokens is not supported"}}"#.into(),
+            },
             other => other,
         };
         match reply {
-            Reply::ChatAfter { .. } => unreachable!(),
+            Reply::ChatAfter { .. } | Reply::RefusesCap { .. } => unreachable!(),
             Reply::Never => tokio::time::sleep(Duration::from_secs(3600)).await,
+            Reply::Hangup => drop(stream),
             Reply::Canned {
                 status,
                 content_type,
@@ -626,6 +674,7 @@ mod tests {
             model: "m1".into(),
             api_key: Some("k".into()),
             no_thinking: false,
+            max_tokens: None,
         }
     }
 
@@ -672,6 +721,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn max_tokens_is_sent_only_when_set() {
+        let mock = Mock::start(Reply::chat("OK")).await;
+        let capped = Endpoint {
+            max_tokens: Some(400),
+            ..ep(&mock.base_url)
+        };
+        chat(&capped, "s", "u", Duration::from_secs(5))
+            .await
+            .unwrap();
+        chat(&ep(&mock.base_url), "s", "u", Duration::from_secs(5))
+            .await
+            .unwrap();
+        let reqs = mock.requests();
+        assert!(reqs[0].contains("\"max_tokens\":400"), "{}", reqs[0]);
+        assert!(!reqs[1].contains("max_tokens"), "{}", reqs[1]);
+        // The streamed request carries it too.
+        let mock = Mock::start(Reply::chat("OK")).await;
+        let capped = Endpoint {
+            max_tokens: Some(400),
+            ..ep(&mock.base_url)
+        };
+        chat_streaming(&capped, "s", "u", LIMITS, &|_| {})
+            .await
+            .unwrap();
+        assert!(mock.requests()[0].contains("\"max_tokens\":400"));
+    }
+
+    #[tokio::test]
+    async fn chat_capped_repeats_once_without_the_cap_after_an_http_400() {
+        let mock = Mock::start(Reply::RefusesCap {
+            content: "OK".into(),
+        })
+        .await;
+        let capped = Endpoint {
+            max_tokens: Some(2000),
+            ..ep(&mock.base_url)
+        };
+        let t = Duration::from_secs(5);
+        assert_eq!(chat_capped(&capped, "s", "u", t).await, Ok("OK".into()));
+        let reqs = mock.requests();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[0].contains("\"max_tokens\":2000"), "{}", reqs[0]);
+        assert!(!reqs[1].contains("max_tokens"), "{}", reqs[1]);
+        // Without a cap there is nothing to retry; other statuses are not retried.
+        let plain = ep(&mock.base_url);
+        assert!(chat_capped(&plain, "s", "u", t).await.is_ok());
+        let mock = Mock::start(status(500, "down")).await;
+        let capped = Endpoint {
+            max_tokens: Some(2000),
+            ..ep(&mock.base_url)
+        };
+        assert!(chat_capped(&capped, "s", "u", t).await.is_err());
+        assert_eq!(mock.requests().len(), 1);
+    }
+
+    #[tokio::test]
     async fn chat_401_is_auth() {
         assert_eq!(chat_once(status(401, "nope")).await, Err(LlmError::Auth));
     }
@@ -715,10 +820,49 @@ mod tests {
 
     #[tokio::test]
     async fn chat_unreachable() {
-        // Nothing listens on the port of a dropped mock.
-        let url = Mock::start(Reply::Never).await.base_url.clone();
-        let out = chat(&ep(&url), "s", "u", Duration::from_secs(2)).await;
+        // Nothing listens on a port that was just freed: the connection is refused.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}/v1");
+        let out = chat(&ep(&url), "s", "u", Duration::from_secs(30)).await;
         assert_eq!(out, Err(LlmError::Unreachable));
+    }
+
+    #[tokio::test]
+    async fn a_connect_timeout_is_unreachable() {
+        // A blackhole address and a connect limit that expires at once: whatever the network
+        // does (time out or refuse), no connection was made, so the endpoint is unreachable.
+        crate::tls::install_ring_provider();
+        let http = Client::builder()
+            .connect_timeout(Duration::from_millis(1))
+            .build()
+            .unwrap();
+        let e = http
+            .post("http://10.255.255.1:9/v1/chat/completions")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(e.is_connect(), "{e:?}");
+        assert_eq!(map_send_error(e), LlmError::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn a_hang_up_after_the_request_is_a_lost_connection() {
+        let mock = Mock::start(Reply::Hangup).await;
+        let out = chat(&ep(&mock.base_url), "s", "u", Duration::from_secs(5)).await;
+        assert_eq!(out, Err(LlmError::ConnectionLost));
+        assert_eq!(mock.connections(), 1);
+    }
+
+    #[test]
+    fn a_lost_connection_has_its_own_message() {
+        assert_eq!(
+            LlmError::ConnectionLost.message(),
+            UiMessage::new(Code::LlmConnectionLost)
+        );
     }
 
     #[tokio::test]
