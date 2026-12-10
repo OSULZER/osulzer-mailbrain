@@ -16,6 +16,8 @@ export interface SettingsPage {
   dispose(): void;
   /** Runs each time the cached page is shown again. */
   shown?(): void;
+  /** Runs when the page is left but kept for later; typed secrets must not stay in it. */
+  hidden?(): void;
 }
 
 /** Anhänge: loads on its own when created and does not depend on an account. */

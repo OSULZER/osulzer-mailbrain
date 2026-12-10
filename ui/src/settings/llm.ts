@@ -141,7 +141,10 @@ export function createLlmSettings(accountIds: () => Promise<number[]> = allAccou
     if (!disposed && mine === spamCheck) spamNotice.hidden = !on;
   }
 
-  void (async () => {
+  let loading = false;
+  async function load(): Promise<void> {
+    if (loading || loaded) return;
+    loading = true;
     try {
       const [list, tasks] = await Promise.all([api.listLlmServers(), api.getLlmTasks()]);
       if (disposed) return;
@@ -156,8 +159,11 @@ export function createLlmSettings(accountIds: () => Promise<number[]> = allAccou
       loaded = true;
     } catch (e) {
       if (!disposed) setError(loadError, errorText(e));
+    } finally {
+      loading = false;
     }
-  })();
+  }
+  void load();
 
   return {
     root,
@@ -169,7 +175,13 @@ export function createLlmSettings(accountIds: () => Promise<number[]> = allAccou
     },
     // The filter may have been switched on another page meanwhile.
     shown() {
-      if (loaded && !disposed) void checkSpamNotice();
+      if (disposed) return;
+      // A failed first load is tried again.
+      if (!loaded) void load();
+      else void checkSpamNotice();
+    },
+    hidden() {
+      serverList.clearKeys();
     },
   };
 }

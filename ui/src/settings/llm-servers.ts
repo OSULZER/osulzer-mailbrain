@@ -28,6 +28,8 @@ export interface ServerListOptions {
 export interface ServerList {
   root: HTMLElement;
   set(servers: LlmServer[]): void;
+  /** Empties every password field (typed keys must not outlive the visible page). */
+  clearKeys(): void;
   dispose(): void;
 }
 
@@ -234,15 +236,23 @@ export function createServerList(opts: ServerListOptions): ServerList {
     list.replaceChildren(...servers.map(renderRow));
   }
 
+  function clearKeys(): void {
+    for (const i of sec.querySelectorAll<HTMLInputElement>('input[type=password]')) i.value = '';
+  }
+
   render();
 
   return {
+    clearKeys,
     root: sec,
     set(next) {
       servers = next;
       for (const id of [...editing]) if (!next.some((s) => s.id === id)) editing.delete(id);
       render();
     },
-    dispose() { disposed = true; },
+    dispose() {
+      disposed = true;
+      clearKeys();
+    },
   };
 }

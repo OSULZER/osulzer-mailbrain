@@ -10,7 +10,7 @@ vi.mock('./api', async (importOriginal) => {
       ...real.api,
       listLlmServers: m(), addLlmServer: m(), updateLlmServer: m(), setLlmServerKey: m(), removeLlmServer: m(),
       listLlmServerModels: m(), testLlmServer: m(), getLlmTasks: m(), setLlmTask: m(), setStyleCharBudget: m(),
-      getSpamSettings: m(),
+      getSpamSettings: m(), getStatus: m(), getLanguage: m(),
     },
   };
 });
@@ -519,4 +519,110 @@ test('the new texts exist in German and English', async () => {
     expect(en[k], k).toBeTruthy();
     expect(de[k], k).toBeTruthy();
   }
+});
+
+// --- fix round 1 ---
+
+const passwords = (root: HTMLElement) => [...root.querySelectorAll<HTMLInputElement>('input[type=password]')];
+
+test('typed keys are cleared when the page is left, also after a failed add', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ has_key: true })]);
+  vi.mocked(api.addLlmServer).mockRejectedValue({ code: 'llm_server_name_taken' });
+  const page = await open();
+  type(input(page.root, 'set-llm-key-1'), 'sk-unsaved');
+  type(input(page.root, 'set-llm-add-name'), 'X');
+  type(input(page.root, 'set-llm-add-url'), 'http://x');
+  type(input(page.root, 'set-llm-add-key'), 'sk-add');
+  submit(page.root.querySelector('#set-llm-add')!);
+  await settle();
+  // Still there while the page is visible, so the user can retry.
+  expect(input(page.root, 'set-llm-add-key').value).toBe('sk-add');
+  expect(passwords(page.root).length).toBeGreaterThan(1);
+  page.hidden!();
+  expect(passwords(page.root).map((i) => i.value)).toEqual(passwords(page.root).map(() => ''));
+});
+
+test('typed keys are cleared on dispose', async () => {
+  const page = await open();
+  type(input(page.root, 'set-llm-key-1'), 'sk-unsaved');
+  type(input(page.root, 'set-llm-add-key'), 'sk-add');
+  page.dispose();
+  expect(passwords(page.root).every((i) => i.value === '')).toBe(true);
+});
+
+test('the settings shell calls hidden() when another page is chosen', async () => {
+  const { mountSettings, resetSettingsSelection } = await import('./settings');
+  resetSettingsSelection();
+  vi.mocked(api.getStatus).mockResolvedValue([]);
+  const panel = document.createElement('div');
+  document.body.append(panel);
+  const s = mountSettings(panel);
+  await settle();
+  panel.querySelector<HTMLElement>('#set-nav-llm')!.click();
+  await settle();
+  await settle();
+  const key = input(panel, 'set-llm-add-key');
+  type(key, 'sk-add');
+  panel.querySelector<HTMLElement>('#set-nav-language')!.click();
+  await settle();
+  expect(key.isConnected).toBe(false);
+  expect(key.value).toBe('');
+  s.dispose();
+});
+
+// privacy notice, the paths the old tests covered
+
+const publicSpam = () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ private: false })]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: false } }));
+};
+
+test('notice: the account list itself failing shows the notice', async () => {
+  publicSpam();
+  const page = createLlmSettings(async () => { throw 'Datenbankfehler.'; });
+  document.body.append(page.root);
+  await settle();
+  await settle();
+  expect(spamNotice(page.root)).toBe(true);
+});
+
+test('notice: no accounts, no notice', async () => {
+  publicSpam();
+  const { root } = await open([]);
+  expect(spamNotice(root)).toBe(false);
+});
+
+test('notice: English text', async () => {
+  setLanguage('en');
+  publicSpam();
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: true }));
+  const { root } = await open();
+  const n = root.querySelector<HTMLElement>('.spam-notice')!;
+  expect(n.hidden).toBe(false);
+  expect(n.textContent).toBe('Note: the spam filter is on for at least one mailbox. The sender, subject and start of the text of newly arriving mail are sent to this service.');
+});
+
+test('notice: one failing mailbox does not hide another with the filter on', async () => {
+  publicSpam();
+  vi.mocked(api.getSpamSettings).mockImplementation(async (id) => {
+    if (id === 7) throw 'Datenbankfehler.';
+    return spam({ enabled: true });
+  });
+  const { root } = await open([7, 8]);
+  expect(spamNotice(root)).toBe(true);
+});
+
+test('a failed first load is tried again when the page is shown', async () => {
+  vi.mocked(api.listLlmServers).mockRejectedValue('Datenbankfehler.');
+  const page = await open();
+  expect(alerts(page.root)).toEqual(['Datenbankfehler.']);
+  expect(row(page.root, 1)).toBeNull();
+  vi.mocked(api.listLlmServers).mockResolvedValue([server()]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: false } }));
+  page.shown!();
+  await settle();
+  await settle();
+  expect(alerts(page.root)).toEqual([]);
+  expect(row(page.root, 1)).not.toBeNull();
+  expect(input(page.root, 'set-llm-spam-model').value).toBe('m');
 });

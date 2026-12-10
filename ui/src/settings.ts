@@ -98,6 +98,8 @@ export function mountSettings(
   }
 
   function unmountPage(): void {
+    const key = shown?.key as SettingsPageId | undefined;
+    if (key && isAppPage(key)) appPages.get(key)?.hidden?.();
     shown?.dispose();
     shown = null;
     title = null;
