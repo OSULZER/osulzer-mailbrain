@@ -169,6 +169,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // (multi-threaded, as LanceDB requires).
     let existing = db.read(accounts::list)?;
     let spam_hook = events::spam_hook(app.handle().clone(), db.clone());
+    let spam_rated_hook = events::spam_rated_hook(app.handle().clone());
     let (index, spam, mcp, vectors_error, actions, attachments) =
         tauri::async_runtime::block_on(async {
             for a in &existing {
@@ -201,6 +202,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 actions.clone(),
                 supervisor.subscribe(),
                 spam_hook,
+                spam_rated_hook,
             );
             clear_cache_after_upgrade(&db, attachments.cache());
             // Files of attachments that no longer exist (left by a removal that failed to sweep).

@@ -10,6 +10,7 @@ use mailbrain_core::db::settings;
 use mailbrain_core::i18n::message::{Code, UiMessage};
 use mailbrain_core::llm::{self, Endpoint, LlmError};
 use mailbrain_core::secrets::SecretStore;
+use mailbrain_core::spam;
 use mailbrain_core::util::unix_now;
 use mailbrain_core::{Db, Error};
 use serde::Serialize;
@@ -268,12 +269,14 @@ pub(crate) async fn list_models_of(
     llm::list_models(&ep).await.map_err(|e| e.message())
 }
 
-/// With a model one short question is asked of it; without one only the model list is fetched.
+/// With a model one short question is asked of it (with `task` `spam` under the same answer
+/// cap as the spam worker); without one only the model list is fetched.
 pub(crate) async fn test_server(
     db: &Db,
     secrets: &Arc<dyn SecretStore>,
     id: i64,
     model: Option<String>,
+    task: Option<String>,
 ) -> Result<UiMessage, UiMessage> {
     let Some(model) = model else {
         list_models_of(db, secrets, id).await?;
@@ -283,9 +286,16 @@ pub(crate) async fn test_server(
     if model.is_empty() {
         return Err(UiMessage::new(Code::LlmNeedModel));
     }
+    let task: Option<Task> = task
+        .map(|t| t.parse().map_err(|e| user_error(&e)))
+        .transpose()?;
     let (d, s) = (db.clone(), secrets.clone());
-    let ep = blocking_msg(move || server_endpoint(&d, s.as_ref(), id, model)).await?;
-    llm::chat(&ep, TEST_PROMPT, TEST_PROMPT, TEST_TIMEOUT)
+    let mut ep = blocking_msg(move || server_endpoint(&d, s.as_ref(), id, model)).await?;
+    // The spam task's request carries the cap the worker sends, so the test exercises it.
+    if task == Some(Task::Spam) {
+        ep.max_tokens = Some(spam::MAX_ANSWER_TOKENS);
+    }
+    llm::chat_capped(&ep, TEST_PROMPT, TEST_PROMPT, TEST_TIMEOUT)
         .await
         .map_err(|e| e.message())?;
     Ok(UiMessage::new(Code::LlmTestOk).with("model", ep.model))
@@ -406,9 +416,10 @@ pub async fn list_llm_server_models(
 pub async fn test_llm_server(
     id: i64,
     model: Option<String>,
+    task: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<UiMessage, UiMessage> {
-    test_server(&state.db, &state.secrets, id, model).await
+    test_server(&state.db, &state.secrets, id, model, task).await
 }
 
 #[tauri::command]
@@ -827,7 +838,7 @@ mod tests {
         );
         // Without a model only the listing is tried.
         assert_eq!(
-            test_server(&db, &secrets, v.id, None).await.unwrap(),
+            test_server(&db, &secrets, v.id, None, None).await.unwrap(),
             UiMessage::new(Code::LlmServerOk)
         );
         assert!(
@@ -849,7 +860,7 @@ mod tests {
         let v = apply_add_server(&db, &store, "S", &mock.base_url, None).unwrap();
         let secrets = shared(store);
         assert_eq!(
-            test_server(&db, &secrets, v.id, Some("qwen".into()))
+            test_server(&db, &secrets, v.id, Some("qwen".into()), None)
                 .await
                 .unwrap(),
             UiMessage::new(Code::LlmTestOk).with("model", "qwen")
@@ -857,10 +868,58 @@ mod tests {
         let req = mock.requests().join("\n");
         assert!(req.contains("POST") && req.contains("qwen"), "{req}");
         assert_eq!(
-            test_server(&db, &secrets, v.id, Some("  ".into()))
+            test_server(&db, &secrets, v.id, Some("  ".into()), None)
                 .await
                 .unwrap_err(),
             UiMessage::new(Code::LlmNeedModel)
         );
+    }
+
+    #[tokio::test]
+    async fn the_spam_test_carries_the_answer_cap_the_worker_sends() {
+        let mock = Mock::start(Reply::chat("OK")).await;
+        let db = Db::open_in_memory().unwrap();
+        let store = MemoryStore::default();
+        let v = apply_add_server(&db, &store, "S", &mock.base_url, None).unwrap();
+        let secrets = shared(store);
+        for task in [None, Some("style")] {
+            test_server(&db, &secrets, v.id, Some("m".into()), task.map(Into::into))
+                .await
+                .unwrap();
+        }
+        test_server(&db, &secrets, v.id, Some("m".into()), Some("spam".into()))
+            .await
+            .unwrap();
+        let reqs = mock.requests();
+        assert!(!reqs[0].contains("max_tokens"), "{}", reqs[0]);
+        assert!(!reqs[1].contains("max_tokens"), "{}", reqs[1]);
+        assert!(reqs[2].contains("\"max_tokens\":2000"), "{}", reqs[2]);
+        // An unknown task is refused.
+        assert!(
+            test_server(&db, &secrets, v.id, Some("m".into()), Some("x".into()))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_spam_test_repeats_without_the_cap_when_the_server_refuses_it() {
+        let mock = Mock::start(Reply::RefusesCap {
+            content: "OK".into(),
+        })
+        .await;
+        let db = Db::open_in_memory().unwrap();
+        let store = MemoryStore::default();
+        let v = apply_add_server(&db, &store, "S", &mock.base_url, None).unwrap();
+        let secrets = shared(store);
+        assert_eq!(
+            test_server(&db, &secrets, v.id, Some("m".into()), Some("spam".into()))
+                .await
+                .unwrap(),
+            UiMessage::new(Code::LlmTestOk).with("model", "m")
+        );
+        let reqs = mock.requests();
+        assert_eq!(reqs.len(), 2);
+        assert!(!reqs[1].contains("max_tokens"), "{}", reqs[1]);
     }
 }

@@ -40,7 +40,7 @@ Anchors: 0 = clearly wanted personal or business mail, 50 = you cannot tell, \
 subscribed to are wanted mail. When in doubt stay below 50.";
 
 /// Token cap of one answer: room for a thinking model that ignores the "do not think" switch.
-pub const MAX_ANSWER_TOKENS: u32 = 400;
+pub const MAX_ANSWER_TOKENS: u32 = 2000;
 
 /// Characters of the mail text sent to the model.
 pub const TEXT_CHARS: usize = 2000;
@@ -108,7 +108,34 @@ fn is_separator(c: char) -> bool {
 }
 
 /// Longest label before a score (`Spam-Score:`), in characters.
-const LABEL_CHARS: usize = 20;
+const LABEL_CHARS: usize = 30;
+
+/// Labels that may stand before the score, compared without case and without spaces, `-` and
+/// `_`. Any other label (`Ham: 95`, `Confidence: 95`) says nothing about spam, so it gives no score.
+const SCORE_LABELS: [&str; 13] = [
+    "score",
+    "spam",
+    "spamscore",
+    "rating",
+    "wertung",
+    "bewertung",
+    "spamwertung",
+    "probability",
+    "spamprobability",
+    "wahrscheinlichkeit",
+    "spamwahrscheinlichkeit",
+    "likelihood",
+    "spamlikelihood",
+];
+
+fn is_score_label(label: &str) -> bool {
+    let key: String = label
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    SCORE_LABELS.contains(&key.as_str())
+}
 
 /// Reads the score at the start of the first line; returns it and the text that follows it
 /// (separators removed). `None` unless the line is an optional label, one integer 0 to 100,
@@ -117,11 +144,7 @@ fn read_score(line: &str) -> Option<(u8, &str)> {
     let mut rest = line.trim_start_matches(is_wrapper);
     if let Some(i) = rest.find([':', '=']) {
         let label = rest[..i].trim_end_matches(is_wrapper);
-        let is_label = !label.is_empty()
-            && label.chars().count() <= LABEL_CHARS
-            && label
-                .chars()
-                .all(|c| c.is_alphabetic() || c == ' ' || c == '-');
+        let is_label = label.chars().count() <= LABEL_CHARS && is_score_label(label);
         if is_label {
             rest = rest[i + 1..].trim_start_matches(is_wrapper);
         }
@@ -158,25 +181,35 @@ fn read_score(line: &str) -> Option<(u8, &str)> {
 
 /// Reads the model's answer: after an optional leading `<think>` block, the first non-empty
 /// line holds the score (see [`read_score`]); the reason is the next non-empty line, or the
-/// text after the score on the first line. An answer without a usable score has no reason.
+/// text after the score on the first line. An answer without a usable score gets no score and,
+/// as its reason, the first [`REASON_CHARS`] cleaned characters of what the model answered, so
+/// a rating without a score explains itself.
 pub fn parse(answer: &str) -> Judged {
-    let none = Judged {
+    let none = |text: &str| Judged {
         score: None,
-        reason: String::new(),
+        reason: text
+            .chars()
+            .filter(|c| !is_bidi_control(*c))
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .filter(|c| !c.is_control() && !is_line_break(*c))
+            .take(REASON_CHARS)
+            .collect::<String>()
+            .trim()
+            .to_string(),
     };
     let mut rest = answer.trim_start();
     if let Some(after) = rest.strip_prefix("<think>") {
         match after.split_once("</think>") {
             Some((_, tail)) => rest = tail,
-            None => return none,
+            None => return none(answer),
         }
     }
     let mut lines = rest.lines().map(str::trim).filter(|l| !l.is_empty());
     let Some(first) = lines.next() else {
-        return none;
+        return none(rest);
     };
     let Some((score, same_line)) = read_score(first) else {
-        return none;
+        return none(rest);
     };
     let reason: String = lines
         .next()
@@ -255,10 +288,49 @@ mod tests {
             "eighty",
             "99999999999999999999",
         ] {
-            let j = parse(a);
-            assert_eq!(j.score, None, "{a:?}");
-            assert_eq!(j.reason, "", "{a:?}");
+            assert_eq!(parse(a).score, None, "{a:?}");
         }
+    }
+
+    #[test]
+    fn a_label_outside_the_allow_list_gives_no_score() {
+        for a in [
+            "Ham: 95",
+            "Legit: 95",
+            "Not spam: 90",
+            "Kein Spam: 90",
+            "Confidence: 95",
+        ] {
+            assert_eq!(score(a), None, "{a:?}");
+        }
+        for (a, want) in [
+            ("Score: 85", 85),
+            ("Spam: 85 %", 85),
+            ("Spam-Score: 85", 85),
+            ("Spam Score: 85", 85),
+            ("spam_score = 85", 85),
+            ("Wertung: 85", 85),
+            ("Bewertung: 85", 85),
+            ("**Score:** 85", 85),
+            ("Probability: 85", 85),
+            ("Spam-Wahrscheinlichkeit: 85", 85),
+            ("Likelihood: 85", 85),
+            ("Rating: 85", 85),
+        ] {
+            assert_eq!(score(a), Some(want), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_without_a_score_keeps_its_first_200_cleaned_characters_as_reason() {
+        assert_eq!(parse("I cannot rate this").reason, "I cannot rate this");
+        assert_eq!(parse("I cannot\nrate\u{7}x").reason, "I cannot ratex");
+        assert_eq!(parse("a\u{202E}b").reason, "ab");
+        assert_eq!(parse("").reason, "");
+        assert_eq!(parse("   \n ").reason, "");
+        assert_eq!(parse(&"ö".repeat(500)).reason.chars().count(), 200);
+        // The text after a finished think block is what counts.
+        assert_eq!(parse("<think>hmm</think>\nNo idea").reason, "No idea");
     }
 
     #[test]
@@ -322,6 +394,11 @@ mod tests {
         ] {
             assert!(!m.contains(c), "{c:?}");
         }
+    }
+
+    #[test]
+    fn answer_cap_leaves_room_for_thinking_models() {
+        assert_eq!(MAX_ANSWER_TOKENS, 2000);
     }
 
     #[test]

@@ -279,6 +279,27 @@ pub async fn chat(
     parse_chat(&text)
 }
 
+/// Like [`chat`], but a request carrying the answer cap that the server refuses with HTTP 400
+/// is repeated once without it (some servers do not know `max_tokens`). Any other failure, or
+/// a second one, is returned as it is.
+pub async fn chat_capped(
+    ep: &Endpoint,
+    system: &str,
+    user: &str,
+    timeout: Duration,
+) -> Result<String, LlmError> {
+    match chat(ep, system, user, timeout).await {
+        Err(LlmError::Http { status: 400, .. }) if ep.max_tokens.is_some() => {
+            let uncapped = Endpoint {
+                max_tokens: None,
+                ..ep.clone()
+            };
+            chat(&uncapped, system, user, timeout).await
+        }
+        other => other,
+    }
+}
+
 /// How far a streamed answer has come: characters of the model's thinking (reasoning models
 /// that send it) and of the answer itself.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -495,6 +516,9 @@ pub mod mock {
         Hangup,
         /// Answers with a chat completion after a pause.
         ChatAfter { content: String, pause: Duration },
+        /// Answers HTTP 400 to a request that carries `max_tokens` and with a chat completion
+        /// to one that does not (a server that refuses the cap).
+        RefusesCap { content: String },
     }
 
     impl Reply {
@@ -603,16 +627,23 @@ pub mod mock {
 
     async fn handle(mut stream: TcpStream, reply: Reply, requests: Arc<Mutex<Vec<String>>>) {
         let req = read_request(&mut stream).await;
+        let capped = req.contains("max_tokens");
         requests.lock().unwrap().push(req);
         let reply = match reply {
             Reply::ChatAfter { content, pause } => {
                 tokio::time::sleep(pause).await;
                 Reply::chat(&content)
             }
+            Reply::RefusesCap { content } if !capped => Reply::chat(&content),
+            Reply::RefusesCap { .. } => Reply::Canned {
+                status: 400,
+                content_type: "application/json",
+                body: r#"{"error":{"message":"max_tokens is not supported"}}"#.into(),
+            },
             other => other,
         };
         match reply {
-            Reply::ChatAfter { .. } => unreachable!(),
+            Reply::ChatAfter { .. } | Reply::RefusesCap { .. } => unreachable!(),
             Reply::Never => tokio::time::sleep(Duration::from_secs(3600)).await,
             Reply::Hangup => drop(stream),
             Reply::Canned {
@@ -715,6 +746,34 @@ mod tests {
             .await
             .unwrap();
         assert!(mock.requests()[0].contains("\"max_tokens\":400"));
+    }
+
+    #[tokio::test]
+    async fn chat_capped_repeats_once_without_the_cap_after_an_http_400() {
+        let mock = Mock::start(Reply::RefusesCap {
+            content: "OK".into(),
+        })
+        .await;
+        let capped = Endpoint {
+            max_tokens: Some(2000),
+            ..ep(&mock.base_url)
+        };
+        let t = Duration::from_secs(5);
+        assert_eq!(chat_capped(&capped, "s", "u", t).await, Ok("OK".into()));
+        let reqs = mock.requests();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[0].contains("\"max_tokens\":2000"), "{}", reqs[0]);
+        assert!(!reqs[1].contains("max_tokens"), "{}", reqs[1]);
+        // Without a cap there is nothing to retry; other statuses are not retried.
+        let plain = ep(&mock.base_url);
+        assert!(matches!(chat_capped(&plain, "s", "u", t).await, Ok(_)));
+        let mock = Mock::start(status(500, "down")).await;
+        let capped = Endpoint {
+            max_tokens: Some(2000),
+            ..ep(&mock.base_url)
+        };
+        assert!(chat_capped(&capped, "s", "u", t).await.is_err());
+        assert_eq!(mock.requests().len(), 1);
     }
 
     #[tokio::test]

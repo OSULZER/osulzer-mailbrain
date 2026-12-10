@@ -343,6 +343,7 @@ async fn handle(
     id: i64,
     key: &mut KeyCache,
     cancel: &CancellationToken,
+    on_rated: &(dyn Fn(i64) + Send + Sync),
 ) -> std::result::Result<Handled, Fault> {
     let m = match write(db, move |c| decide(c, id)).await? {
         Next::Done => return Ok(Handled::Skipped),
@@ -368,10 +369,13 @@ async fn handle(
     let answer = tokio::select! {
         biased;
         () = cancel.cancelled() => return Ok(Handled::Stop),
-        r = llm::chat(&ep, SYSTEM_PROMPT, &user, CHAT_TIMEOUT) => r,
+        r = llm::chat_capped(&ep, SYSTEM_PROMPT, &user, CHAT_TIMEOUT) => r,
     };
     let judged = match answer {
         Ok(answer) => parse(&answer),
+        // A model that wrote nothing (a thinking model that used up its tokens) has given no
+        // score: the mail is rated without one and done; retrying would only repeat it.
+        Err(LlmError::Empty) => parse(""),
         // No connection could be made (host off, refused, DNS, connect timeout): not the
         // mail's fault, no attempt is used up, the entry is tried again on a later wake (the
         // loop waits after a stopped pass). Whatever fails after the connection was made (an
@@ -397,6 +401,7 @@ async fn handle(
         Ok(Some(rating_id))
     })
     .await?;
+    on_rated(m.account_id);
     let Some(rating_id) = rating_id else {
         return Ok(Handled::Skipped);
     };
@@ -454,6 +459,7 @@ async fn pass(
     actions: &ActionService,
     now: i64,
     on_moved: &(dyn Fn(i64) + Send + Sync),
+    on_rated: &(dyn Fn(i64) + Send + Sync),
     cancel: &CancellationToken,
 ) -> Result<Pass> {
     let ids = on_db(db, move |db| db.read(|c| next_ready(c, now))).await?;
@@ -467,7 +473,7 @@ async fn pass(
             return Ok(Pass { moved, more: false });
         }
         // A panic or error in one mail costs that mail an attempt, not the pass.
-        let r = AssertUnwindSafe(handle(db, secrets, actions, id, &mut key, cancel))
+        let r = AssertUnwindSafe(handle(db, secrets, actions, id, &mut key, cancel, on_rated))
             .catch_unwind()
             .await;
         match r {
@@ -495,7 +501,8 @@ async fn pass(
 
 /// One pass over the `spam` entries due at `now` (at most [`PASS_LIMIT`], one mail at a time;
 /// entries waiting for their text are not counted); returns the number of mails moved.
-/// `on_moved(account_id)` is called after each move. What the pass writes (activity row, move
+/// `on_moved(account_id)` is called after each move, `on_rated(account_id)` after each rating
+/// written (also the ones that move nothing). What the pass writes (activity row, move
 /// record, retry time) carries the clock at the moment of the write.
 pub async fn run_once(
     db: &Db,
@@ -503,9 +510,10 @@ pub async fn run_once(
     actions: &ActionService,
     now: i64,
     on_moved: &(dyn Fn(i64) + Send + Sync),
+    on_rated: &(dyn Fn(i64) + Send + Sync),
 ) -> Result<u32> {
     let cancel = CancellationToken::new();
-    Ok(pass(db, secrets, actions, now, on_moved, &cancel)
+    Ok(pass(db, secrets, actions, now, on_moved, on_rated, &cancel)
         .await?
         .moved)
 }
@@ -517,6 +525,7 @@ struct Worker {
     secrets: Arc<dyn SecretStore>,
     actions: Arc<ActionService>,
     on_moved: Arc<dyn Fn(i64) + Send + Sync>,
+    on_rated: Arc<dyn Fn(i64) + Send + Sync>,
 }
 
 async fn run_loop(w: Worker, mut wake: watch::Receiver<u64>, cancel: CancellationToken) {
@@ -531,6 +540,7 @@ async fn run_loop(w: Worker, mut wake: watch::Receiver<u64>, cancel: Cancellatio
             &w.actions,
             unix_now(),
             w.on_moved.as_ref(),
+            w.on_rated.as_ref(),
             &cancel,
         ))
         .catch_unwind();
@@ -571,6 +581,7 @@ impl SpamFilter {
         actions: Arc<ActionService>,
         wake: watch::Receiver<u64>,
         on_moved: Arc<dyn Fn(i64) + Send + Sync>,
+        on_rated: Arc<dyn Fn(i64) + Send + Sync>,
     ) -> SpamFilter {
         let cancel = CancellationToken::new();
         let worker = Worker {
@@ -578,6 +589,7 @@ impl SpamFilter {
             secrets,
             actions,
             on_moved,
+            on_rated,
         };
         let task = tokio::spawn(run_loop(worker, wake, cancel.clone()));
         SpamFilter {
@@ -632,6 +644,7 @@ mod tests {
         imap: SharedFakeImap,
         secrets: Arc<MemoryStore>,
         moved: Arc<StdMutex<Vec<i64>>>,
+        rated: Arc<StdMutex<Vec<i64>>>,
         acc: i64,
         /// The server the spam task is assigned to.
         server: i64,
@@ -702,6 +715,7 @@ mod tests {
             imap,
             secrets,
             moved: Arc::new(StdMutex::new(Vec::new())),
+            rated: Arc::new(StdMutex::new(Vec::new())),
             acc,
             server,
             inbox,
@@ -760,12 +774,14 @@ mod tests {
 
         async fn run_at(&self, now: i64) -> u32 {
             let moved = self.moved.clone();
+            let rated = self.rated.clone();
             run_once(
                 &self.db,
                 self.secrets.as_ref(),
                 &self.actions,
                 now,
                 &move |a| moved.lock().unwrap().push(a),
+                &move |a| rated.lock().unwrap().push(a),
             )
             .await
             .unwrap()
@@ -777,6 +793,10 @@ mod tests {
 
         fn moved(&self) -> Vec<i64> {
             self.moved.lock().unwrap().clone()
+        }
+
+        fn rated(&self) -> Vec<i64> {
+            self.rated.lock().unwrap().clone()
         }
 
         fn calls(&self) -> Vec<String> {
@@ -1140,6 +1160,7 @@ mod tests {
             &f.actions,
             unix_now(),
             &|_| {},
+            &|_| {},
             &cancel,
         )
         .await
@@ -1323,6 +1344,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_empty_answer_is_rated_without_a_score_and_costs_no_attempt() {
+        let mock = Mock::start(Reply::chat("")).await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        assert_eq!(f.run().await, 0);
+        assert!(f.in_inbox(id) && f.calls().is_empty());
+        // Completed, not failed.
+        assert_eq!(f.entry(id), None);
+        let r = ratings(&f);
+        assert_eq!(
+            (r.len(), r[0].score, r[0].moved, r[0].reason.as_str()),
+            (1, None, false, "")
+        );
+        assert_eq!(mock.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn every_written_rating_is_reported_with_its_account() {
+        // Below the threshold: rated, not moved.
+        let mock = Mock::start(Reply::chat("40\nHarmlos.")).await;
+        let f = fx(&mock.base_url);
+        f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.run().await;
+        assert_eq!((f.rated(), f.moved()), (vec![f.acc], vec![]));
+        // No score at all.
+        let mock = Mock::start(Reply::chat("")).await;
+        let f = fx(&mock.base_url);
+        f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.run().await;
+        assert_eq!(f.rated(), vec![f.acc]);
+        // A move is reported as rated and as moved.
+        let mock = Mock::start(Reply::chat("90\nx")).await;
+        let f = fx(&mock.base_url);
+        f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.imap.lock().unwrap().moves.push_back(Ok(Some((7, 55))));
+        f.run().await;
+        assert_eq!((f.rated(), f.moved()), (vec![f.acc], vec![f.acc]));
+        // A failed request writes no rating and reports none.
+        let mock = Mock::start(server_error()).await;
+        let f = fx(&mock.base_url);
+        f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.run().await;
+        assert!(f.rated().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_reason_of_an_answer_without_a_score_is_what_the_model_said() {
+        let mock = Mock::start(Reply::chat("I cannot rate this")).await;
+        let f = fx(&mock.base_url);
+        f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.run().await;
+        assert_eq!(ratings(&f)[0].reason, "I cannot rate this");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_refuses_the_cap_is_asked_once_more_without_it() {
+        let mock = Mock::start(Reply::RefusesCap {
+            content: "90\nGefälscht.".into(),
+        })
+        .await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        f.imap.lock().unwrap().moves.push_back(Ok(Some((7, 55))));
+        assert_eq!(f.run().await, 1);
+        assert!(!f.in_inbox(id));
+        let reqs = mock.requests();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[0].contains("\"max_tokens\":2000"), "{}", reqs[0]);
+        assert!(!reqs[1].contains("max_tokens"), "{}", reqs[1]);
+        assert_eq!(ratings(&f)[0].score, Some(90));
+    }
+
+    #[tokio::test]
+    async fn a_second_http_400_counts_against_the_mail() {
+        let mock = Mock::start(Reply::Canned {
+            status: 400,
+            content_type: "text/plain",
+            body: "bad".into(),
+        })
+        .await;
+        let f = fx(&mock.base_url);
+        let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
+        assert_eq!(f.run().await, 0);
+        assert_eq!(mock.requests().len(), 2);
+        assert_eq!(f.entry(id), Some(1));
+        assert!(ratings(&f).is_empty());
+    }
+
+    #[tokio::test]
     async fn known_senders_and_failed_requests_write_no_rating() {
         let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
@@ -1350,7 +1460,7 @@ mod tests {
         f.mail("<1@x>", "a@b.com", "x", Some("x"));
         f.run().await;
         assert!(
-            mock.requests()[0].contains("\"max_tokens\":400"),
+            mock.requests()[0].contains("\"max_tokens\":2000"),
             "{}",
             mock.requests()[0]
         );
@@ -1517,6 +1627,7 @@ mod tests {
             actions,
             wake_rx,
             Arc::new(move |a| m.lock().unwrap().push(a)),
+            Arc::new(|_| {}),
         );
         // Let the first, empty pass finish so the loop is waiting.
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1560,6 +1671,7 @@ mod tests {
                 actions,
                 wake_rx,
                 Arc::new(move |a| m.lock().unwrap().push(a)),
+                Arc::new(|_| {}),
             );
             (svc, wake_tx, moved)
         }
