@@ -766,7 +766,7 @@ mod tests {
         assert!(!reqs[1].contains("max_tokens"), "{}", reqs[1]);
         // Without a cap there is nothing to retry; other statuses are not retried.
         let plain = ep(&mock.base_url);
-        assert!(matches!(chat_capped(&plain, "s", "u", t).await, Ok(_)));
+        assert!(chat_capped(&plain, "s", "u", t).await.is_ok());
         let mock = Mock::start(status(500, "down")).await;
         let capped = Endpoint {
             max_tokens: Some(2000),
