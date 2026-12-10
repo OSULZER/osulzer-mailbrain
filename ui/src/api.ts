@@ -518,8 +518,12 @@ export const api = {
   /** Refused with `llm_server_in_use` while a task uses the server. */
   removeLlmServer: (id: number) => invoke<void>('remove_llm_server', { id }),
   listLlmServerModels: (id: number) => invoke<string[]>('list_llm_server_models', { id }),
-  /** With a model one short question is asked of it; with `null` only the model list is fetched. */
-  testLlmServer: (id: number, model: string | null) => invoke<UiMessage>('test_llm_server', { id, model }),
+  /**
+   * With a model one short question is asked of it; with `null` only the model list is fetched.
+   * `task` `spam` sends the request under the same answer cap as the spam filter.
+   */
+  testLlmServer: (id: number, model: string | null, task?: LlmTask) =>
+    invoke<UiMessage>('test_llm_server', { id, model, task: task ?? null }),
   getLlmTasks: () => invoke<LlmTasks>('get_llm_tasks'),
   /** `serverId` and `model` both `null` clears the task. */
   setLlmTask: (task: LlmTask, serverId: number | null, model: string | null, noThinking: boolean) =>

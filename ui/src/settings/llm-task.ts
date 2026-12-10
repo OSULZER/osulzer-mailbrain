@@ -43,6 +43,11 @@ export function createTaskSection(opts: TaskSectionOptions): TaskSection {
   models.id = id('models');
   model.setAttribute('list', models.id);
   const noThinking = switchControl(id('no-thinking'), t('llm.no_thinking'));
+  // Shown while a server is chosen and the model is still missing: not an error, the model
+  // completes the assignment.
+  const needModel = el('p', 'muted', messageText({ code: 'llm_need_model' }));
+  needModel.id = id('need-model');
+  needModel.hidden = true;
   const test = button(t('llm.test'));
   const result = el('p', 'llm-result');
   result.hidden = true;
@@ -52,7 +57,7 @@ export function createTaskSection(opts: TaskSectionOptions): TaskSection {
   sec.append(
     el('p', 'muted', opts.hint), ...(opts.before ?? []),
     field(t('llm.task_server'), server, id('server')),
-    field(t('llm.task_model'), model, id('model')), models,
+    field(t('llm.task_model'), model, id('model')), needModel, models,
     noThinking, el('p', 'muted', t('llm.no_thinking_hint')),
     ...(opts.after ?? []),
     actions, result, err,
@@ -65,6 +70,10 @@ export function createTaskSection(opts: TaskSectionOptions): TaskSection {
 
   function syncTest(): void {
     test.disabled = chosen() === null;
+  }
+
+  function syncNeedModel(): void {
+    needModel.hidden = chosen() === null || model.value.trim() !== '';
   }
   syncTest();
 
@@ -118,15 +127,22 @@ export function createTaskSection(opts: TaskSectionOptions): TaskSection {
     showResult(null);
     modelCalls++;
     models.replaceChildren();
+    // The old model name usually does not exist on another server, so it goes; nothing is
+    // saved until a model is given and the stored assignment stays what it was.
+    model.value = '';
     if (serverId === null) {
-      model.value = '';
       noThinking.checked = false;
     } else {
       void loadModels(serverId);
     }
+    syncNeedModel();
     save();
   });
-  model.addEventListener('change', save);
+  model.addEventListener('input', syncNeedModel);
+  model.addEventListener('change', () => {
+    syncNeedModel();
+    save();
+  });
   noThinking.addEventListener('change', save);
 
   test.addEventListener('click', () => {
@@ -137,7 +153,7 @@ export function createTaskSection(opts: TaskSectionOptions): TaskSection {
     showResult(null);
     void (async () => {
       try {
-        const answer = await api.testLlmServer(serverId, model.value.trim() || null);
+        const answer = await api.testLlmServer(serverId, model.value.trim() || null, task);
         if (!disposed) showResult(messageText(answer));
       } catch (e) {
         if (!disposed) setError(err, errorText(e));
@@ -160,6 +176,7 @@ export function createTaskSection(opts: TaskSectionOptions): TaskSection {
       }));
       server.value = servers.some((s) => String(s.id) === current) ? current : '';
       syncTest();
+      syncNeedModel();
     },
     load(view) {
       server.value = view !== null && [...server.options].some((o) => o.value === String(view.server_id))
@@ -167,6 +184,7 @@ export function createTaskSection(opts: TaskSectionOptions): TaskSection {
       model.value = view?.model ?? '';
       noThinking.checked = view?.no_thinking ?? false;
       syncTest();
+      syncNeedModel();
       const serverId = chosen();
       if (serverId !== null) void loadModels(serverId);
     },

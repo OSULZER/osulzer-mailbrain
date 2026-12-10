@@ -310,16 +310,70 @@ test('a typed model is saved on change, not per keystroke', async () => {
   expect(api.setLlmTask).toHaveBeenCalledWith('spam', 1, 'qwen-typed', false);
 });
 
-test('choosing a server while a model is there saves both; the switch saves with the current values', async () => {
+const needModel = (root: HTMLElement, task: string) => {
+  const h = root.querySelector<HTMLElement>(`#set-llm-${task}-need-model`)!;
+  return !h.hidden && h.textContent === 'Bitte ein Modell wählen.' && h.classList.contains('muted');
+};
+
+test('choosing another server empties the model and saves nothing until a model is given', async () => {
   vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ style: { server_id: 1, model: 'm', no_thinking: false } }));
   vi.mocked(api.listLlmServers).mockResolvedValue([server({ id: 1 }), server({ id: 2, name: 'Zwei' })]);
   const { root } = await open();
+  expect(needModel(root, 'style')).toBe(false);
   pick(select(root, 'set-llm-style-server'), '2');
   await settle();
-  expect(api.setLlmTask).toHaveBeenLastCalledWith('style', 2, 'm', false);
+  expect(api.setLlmTask).not.toHaveBeenCalled();
+  expect(input(root, 'set-llm-style-model').value).toBe('');
+  expect(needModel(root, 'style')).toBe(true);
+  expect(alerts(root)).toEqual([]);
+  // The switch does not save either, while the model is missing.
   toggle(sw(root, 'set-llm-style-no-thinking'));
   await settle();
-  expect(api.setLlmTask).toHaveBeenLastCalledWith('style', 2, 'm', true);
+  expect(api.setLlmTask).not.toHaveBeenCalled();
+  // A model completes it: one call with the new server and that model.
+  type(input(root, 'set-llm-style-model'), 'neu', 'change');
+  await settle();
+  expect(api.setLlmTask).toHaveBeenCalledTimes(1);
+  expect(api.setLlmTask).toHaveBeenCalledWith('style', 2, 'neu', true);
+  expect(needModel(root, 'style')).toBe(false);
+});
+
+test('going back to the stored server restores no model, and a reload shows the stored assignment', async () => {
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: false } }));
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ id: 1 }), server({ id: 2, name: 'Zwei' })]);
+  const { root } = await open();
+  pick(select(root, 'set-llm-spam-server'), '2');
+  pick(select(root, 'set-llm-spam-server'), '1');
+  await settle();
+  expect(input(root, 'set-llm-spam-model').value).toBe('');
+  expect(api.setLlmTask).not.toHaveBeenCalled();
+  expect(needModel(root, 'spam')).toBe(true);
+  document.body.replaceChildren();
+  const again = await open();
+  expect(select(again.root, 'set-llm-spam-server').value).toBe('1');
+  expect(input(again.root, 'set-llm-spam-model').value).toBe('m');
+  expect(needModel(again.root, 'spam')).toBe(false);
+});
+
+test('the hint also shows for a first server without a model and goes with a typed model or with "none"', async () => {
+  const { root } = await open();
+  expect(needModel(root, 'spam')).toBe(false);
+  pick(select(root, 'set-llm-spam-server'), '1');
+  expect(needModel(root, 'spam')).toBe(true);
+  type(input(root, 'set-llm-spam-model'), 'x');
+  expect(needModel(root, 'spam')).toBe(false);
+  type(input(root, 'set-llm-spam-model'), '');
+  expect(needModel(root, 'spam')).toBe(true);
+  pick(select(root, 'set-llm-spam-server'), '');
+  expect(needModel(root, 'spam')).toBe(false);
+});
+
+test('the switch saves with the current values once the assignment is complete', async () => {
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ style: { server_id: 1, model: 'm', no_thinking: false } }));
+  const { root } = await open();
+  toggle(sw(root, 'set-llm-style-no-thinking'));
+  await settle();
+  expect(api.setLlmTask).toHaveBeenLastCalledWith('style', 1, 'm', true);
 });
 
 test('choosing none clears the task', async () => {
@@ -334,8 +388,8 @@ test('choosing none clears the task', async () => {
 test('a saved task refreshes the list of who uses which server', async () => {
   const { root } = await open();
   vi.mocked(api.listLlmServers).mockResolvedValue([server({ used_by: ['spam'] })]);
-  type(input(root, 'set-llm-spam-model'), 'm');
   pick(select(root, 'set-llm-spam-server'), '1');
+  type(input(root, 'set-llm-spam-model'), 'm', 'change');
   await settle();
   await settle();
   expect(api.setLlmTask).toHaveBeenCalledWith('spam', 1, 'm', false);
@@ -373,8 +427,17 @@ test('the test button of a section tests server and the model currently in the f
   type(input(root, 'set-llm-spam-model'), 'typed');
   btn(section, 'Verbindung testen').click();
   await settle();
-  expect(api.testLlmServer).toHaveBeenCalledWith(1, 'typed');
+  expect(api.testLlmServer).toHaveBeenCalledWith(1, 'typed', 'spam');
   expect(section.textContent).toContain('Verbindung in Ordnung (Modell typed).');
+});
+
+test('the style section tests with task style, the server rows with none', async () => {
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ style: { server_id: 1, model: 'm', no_thinking: false } }));
+  vi.mocked(api.testLlmServer).mockResolvedValue({ code: 'llm_test_ok', params: { model: 'm' } });
+  const { root } = await open();
+  btn(root.querySelector('#set-llm-style-section')!, 'Verbindung testen').click();
+  await settle();
+  expect(api.testLlmServer).toHaveBeenCalledWith(1, 'm', 'style');
 });
 
 test('the test button of a section is disabled while no server is chosen', async () => {
@@ -453,10 +516,12 @@ test('choosing a public server for the spam task shows the notice and choosing a
   const { root } = await open();
   expect(spamNotice(root)).toBe(false);
   pick(select(root, 'set-llm-spam-server'), '2');
+  type(input(root, 'set-llm-spam-model'), 'm2', 'change');
   await settle();
   await settle();
   expect(spamNotice(root)).toBe(true);
   pick(select(root, 'set-llm-spam-server'), '1');
+  type(input(root, 'set-llm-spam-model'), 'm1', 'change');
   await settle();
   await settle();
   expect(spamNotice(root)).toBe(false);
