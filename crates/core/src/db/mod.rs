@@ -19,6 +19,7 @@ pub mod chunks;
 pub mod clients;
 pub mod drafts;
 pub mod folders;
+pub mod llm_servers;
 pub mod messages;
 pub mod processed;
 pub mod queue;
@@ -58,6 +59,7 @@ fn migration_list() -> Vec<M<'static>> {
         M::up(include_str!("migrations/020_agent_keyword.sql")),
         M::up(include_str!("migrations/021_signature_file.sql")),
         M::up(include_str!("migrations/022_spam_filter.sql")),
+        M::up(include_str!("migrations/023_llm_servers.sql")),
     ]
 }
 
@@ -1009,6 +1011,120 @@ mod tests {
         assert!(revoked.is_empty());
     }
 
+    fn set_meta_rows(path: &Path, rows: &[(&str, &str)]) {
+        let conn = Connection::open(path).unwrap();
+        for (k, v) in rows {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [k, v],
+            )
+            .unwrap();
+        }
+    }
+
+    /// Servers, tasks (task, server id, model, no_thinking) and left-over `llm.*` meta rows.
+    type LlmState = (
+        Vec<llm_servers::Server>,
+        Vec<(String, i64, String, bool)>,
+        i64,
+    );
+
+    /// Servers, tasks and the three old meta rows of a database after the upgrade to 23.
+    fn llm_state(db: &Db) -> LlmState {
+        db.read(|c| {
+            let tasks = c
+                .prepare(
+                    "SELECT task, server_id, model, no_thinking <> 0 FROM llm_tasks ORDER BY task",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<std::result::Result<_, _>>()?;
+            let meta_left: i64 = c.query_row(
+                "SELECT COUNT(*) FROM meta WHERE key LIKE 'llm.%'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok((llm_servers::list(c)?, tasks, meta_left))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn version_22_database_turns_its_endpoint_into_server_1_with_both_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailbrain.sqlite");
+        db_at_version(&path, 22);
+        assert_eq!(schema_version_of(&path), "22");
+        set_meta_rows(
+            &path,
+            &[
+                ("llm.base_url", "http://lm/v1"),
+                ("llm.model", "qwen"),
+                ("llm.no_thinking", "1"),
+            ],
+        );
+        let db = Db::open(&path).unwrap();
+        assert_eq!(schema_version_of(&path), "23");
+        let (servers, tasks, meta_left) = llm_state(&db);
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].name, "Server 1");
+        assert_eq!(servers[0].base_url, "http://lm/v1");
+        assert_eq!(servers[0].key_ref, "llm-endpoint");
+        let id = servers[0].id;
+        assert_eq!(
+            tasks,
+            vec![
+                ("spam".to_string(), id, "qwen".to_string(), true),
+                ("style".to_string(), id, "qwen".to_string(), true),
+            ]
+        );
+        assert_eq!(meta_left, 0);
+        assert_eq!(db.read(|c| spam::threshold(c, 1)).unwrap(), 80);
+    }
+
+    #[test]
+    fn version_22_database_with_only_an_url_gets_a_server_but_no_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailbrain.sqlite");
+        db_at_version(&path, 22);
+        set_meta_rows(&path, &[("llm.base_url", "http://lm/v1")]);
+        let db = Db::open(&path).unwrap();
+        let (servers, tasks, meta_left) = llm_state(&db);
+        assert_eq!(servers.len(), 1);
+        assert!(tasks.is_empty());
+        assert_eq!(meta_left, 0);
+    }
+
+    #[test]
+    fn version_22_database_without_or_with_an_empty_endpoint_gets_no_server() {
+        for rows in [
+            vec![],
+            vec![("llm.base_url", ""), ("llm.model", "m")],
+            vec![("llm.model", "m")],
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("mailbrain.sqlite");
+            db_at_version(&path, 22);
+            set_meta_rows(&path, &rows);
+            let db = Db::open(&path).unwrap();
+            let (servers, tasks, meta_left) = llm_state(&db);
+            assert!(servers.is_empty() && tasks.is_empty(), "{rows:?}");
+            assert_eq!(meta_left, 0);
+        }
+    }
+
+    #[test]
+    fn version_22_database_without_no_thinking_gets_tasks_that_think() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailbrain.sqlite");
+        db_at_version(&path, 22);
+        set_meta_rows(&path, &[("llm.base_url", "http://lm"), ("llm.model", "m")]);
+        let db = Db::open(&path).unwrap();
+        let (_, tasks, _) = llm_state(&db);
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks.iter().all(|t| !t.3));
+    }
+
     #[test]
     fn version_21_database_keeps_its_folder_role_overrides_and_accepts_junk() {
         let dir = tempfile::tempdir().unwrap();
@@ -1023,7 +1139,7 @@ mod tests {
             )
             .unwrap();
         let db = Db::open(&path).unwrap();
-        assert_eq!(schema_version_of(&path), "22");
+        assert_eq!(schema_version_of(&path), "23");
         let rows = |db: &Db| -> Vec<(String, String)> {
             db.read(|c| {
                 Ok(c.prepare(
@@ -1059,7 +1175,7 @@ mod tests {
         db_at_version(&path, 19);
         assert_eq!(schema_version_of(&path), "19");
         let db = Db::open(&path).unwrap();
-        assert_eq!(schema_version_of(&path), "22");
+        assert_eq!(schema_version_of(&path), "23");
         assert_eq!(
             db.read(|c| accounts::get(c, 1)).unwrap().agent_keyword,
             None
@@ -1090,7 +1206,7 @@ mod tests {
             )
             .unwrap();
         let db = Db::open(&path).unwrap();
-        assert_eq!(schema_version_of(&path), "22");
+        assert_eq!(schema_version_of(&path), "23");
         let rows: Vec<(i64, i64, Option<String>, String, i64)> = db
             .read(|c| {
                 let mut stmt = c.prepare(

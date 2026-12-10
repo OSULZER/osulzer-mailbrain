@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 
 use crate::db::folders::{self, FolderRole};
 use crate::db::queue::{MAX_ATTEMPTS, STAGE_SPAM};
-use crate::Result;
+use crate::{Error, Result};
 
 fn norm(addr: &str) -> String {
     addr.trim().to_lowercase()
@@ -167,6 +167,105 @@ pub fn moved_since(c: &Connection, since: i64) -> Result<Vec<(i64, u32)>> {
     )?;
     let rows = stmt
         .query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(rows)
+}
+
+pub const THRESHOLD_RANGE: std::ops::RangeInclusive<u8> = 50..=100;
+
+/// Score from which the filter moves a mail of the account; 80 unless set.
+pub fn threshold(c: &Connection, account_id: i64) -> Result<u8> {
+    let v: Option<u8> = rusqlite::OptionalExtension::optional(c.query_row(
+        "SELECT spam_threshold FROM accounts WHERE id = ?1",
+        [account_id],
+        |r| r.get(0),
+    ))?;
+    Ok(v.unwrap_or(80))
+}
+
+pub fn set_threshold(c: &Connection, account_id: i64, value: u8) -> Result<()> {
+    if !THRESHOLD_RANGE.contains(&value) {
+        return Err(Error::Invalid(format!("spam threshold: {value}")));
+    }
+    c.execute(
+        "UPDATE accounts SET spam_threshold = ?2 WHERE id = ?1",
+        params![account_id, value],
+    )?;
+    Ok(())
+}
+
+/// Ratings kept per mailbox.
+pub const RATINGS_KEPT: u32 = 100;
+
+pub struct NewRating<'a> {
+    pub account_id: i64,
+    pub ts: i64,
+    pub from_addr: &'a str,
+    pub subject: Option<&'a str>,
+    pub score: Option<u8>,
+    pub reason: &'a str,
+}
+
+/// Stores the rating and drops the mailbox's rows beyond the newest `RATINGS_KEPT`.
+pub fn add_rating(c: &Connection, r: &NewRating) -> Result<i64> {
+    c.execute(
+        "INSERT INTO spam_ratings (account_id, ts, from_addr, subject, score, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            r.account_id,
+            r.ts,
+            r.from_addr,
+            r.subject,
+            r.score,
+            r.reason
+        ],
+    )?;
+    let id = c.last_insert_rowid();
+    c.execute(
+        "DELETE FROM spam_ratings WHERE account_id = ?1 AND id NOT IN (
+           SELECT id FROM spam_ratings WHERE account_id = ?1 ORDER BY id DESC LIMIT ?2)",
+        params![r.account_id, RATINGS_KEPT],
+    )?;
+    Ok(id)
+}
+
+pub fn mark_rating_moved(c: &Connection, rating_id: i64) -> Result<()> {
+    c.execute(
+        "UPDATE spam_ratings SET moved = 1 WHERE id = ?1",
+        [rating_id],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Rating {
+    pub id: i64,
+    pub ts: i64,
+    pub from_addr: String,
+    pub subject: Option<String>,
+    pub score: Option<u8>,
+    pub moved: bool,
+    pub reason: String,
+}
+
+/// The mailbox's ratings, newest first.
+pub fn ratings(c: &Connection, account_id: i64) -> Result<Vec<Rating>> {
+    let mut stmt = c.prepare(
+        "SELECT id, ts, from_addr, subject, score, moved <> 0, reason FROM spam_ratings
+         WHERE account_id = ?1 ORDER BY id DESC",
+    )?;
+    let rows = stmt
+        .query_map([account_id], |r| {
+            Ok(Rating {
+                id: r.get(0)?,
+                ts: r.get(1)?,
+                from_addr: r.get(2)?,
+                subject: r.get(3)?,
+                score: r.get(4)?,
+                moved: r.get(5)?,
+                reason: r.get(6)?,
+            })
+        })?
         .collect::<std::result::Result<_, _>>()?;
     Ok(rows)
 }
@@ -401,6 +500,104 @@ mod tests {
             assert_eq!(moved_since(c, 100)?, vec![(a, 2)]);
             assert_eq!(moved_since(c, 201)?, vec![]);
             assert_eq!(moved_since(c, 0)?, vec![(a, 2), (b, 1)]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn rate(account_id: i64, n: i64) -> NewRating<'static> {
+        NewRating {
+            account_id,
+            ts: n,
+            from_addr: "a@bad.com",
+            subject: Some("Hi"),
+            score: Some(90),
+            reason: "looks like spam",
+        }
+    }
+
+    #[test]
+    fn threshold_defaults_to_80_and_refuses_values_outside_50_to_100() {
+        let db = Db::open_in_memory().unwrap();
+        let (a, b) = two_accounts(&db);
+        db.write(|c| {
+            assert_eq!(threshold(c, a)?, 80);
+            set_threshold(c, a, 55)?;
+            assert_eq!((threshold(c, a)?, threshold(c, b)?), (55, 80));
+            set_threshold(c, a, 50)?;
+            set_threshold(c, a, 100)?;
+            for bad in [45u8, 49, 101, 0, 255] {
+                assert!(matches!(set_threshold(c, a, bad), Err(Error::Invalid(_))));
+            }
+            assert_eq!(threshold(c, a)?, 100);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn ratings_keep_the_newest_100_per_mailbox() {
+        let db = Db::open_in_memory().unwrap();
+        let (a, b) = two_accounts(&db);
+        db.write(|c| {
+            for n in 0..3 {
+                add_rating(c, &rate(b, n))?;
+            }
+            for n in 0..105 {
+                add_rating(c, &rate(a, n))?;
+            }
+            let ra = ratings(c, a)?;
+            assert_eq!(ra.len(), RATINGS_KEPT as usize);
+            assert_eq!(ra.first().unwrap().ts, 104);
+            assert_eq!(ra.last().unwrap().ts, 5);
+            assert_eq!(ratings(c, b)?.len(), 3);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_rating_can_be_marked_moved_and_keeps_an_unusable_score_empty() {
+        let db = Db::open_in_memory().unwrap();
+        let (a, _) = two_accounts(&db);
+        db.write(|c| {
+            let first = add_rating(c, &rate(a, 1))?;
+            let none = add_rating(
+                c,
+                &NewRating {
+                    account_id: a,
+                    ts: 2,
+                    from_addr: "x@y.de",
+                    subject: None,
+                    score: None,
+                    reason: "",
+                },
+            )?;
+            mark_rating_moved(c, first)?;
+            let r = ratings(c, a)?;
+            assert_eq!(r[0].id, none);
+            assert_eq!(
+                (r[0].score, r[0].subject.clone(), r[0].moved),
+                (None, None, false)
+            );
+            assert_eq!(r[1].id, first);
+            assert_eq!((r[1].score, r[1].moved), (Some(90), true));
+            assert_eq!(r[1].reason, "looks like spam");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn ratings_vanish_with_the_account() {
+        let db = Db::open_in_memory().unwrap();
+        let (a, b) = two_accounts(&db);
+        db.write(|c| {
+            add_rating(c, &rate(a, 1))?;
+            add_rating(c, &rate(b, 1))?;
+            accounts::delete(c, a)?;
+            assert!(ratings(c, a)?.is_empty());
+            assert_eq!(ratings(c, b)?.len(), 1);
             Ok(())
         })
         .unwrap();
