@@ -24,12 +24,15 @@ A free tool by [OSULZER](https://www.osulzer.at) for Windows, macOS and Linux.
 - **Activity log** with the agent's name for every call; moves, archiving, trash and flags can be
   undone for 7 days
 - **Spam filter** (a switch per mailbox, off by default): mail that newly arrives in the inbox is
-  judged by the language model endpoint from the settings (OpenAI-compatible, e.g. a local LM
-  Studio), never older mail and never mail already read or answered elsewhere; the model gets
-  sender, subject and the first 2,000 characters or so, no attachments, and the settings warn when
-  the endpoint is not on a private host. Senders you have written to are never checked, and only the
-  verdict "spam" moves a mail (into a spam folder you can choose per mailbox), while "unsure" leaves
-  it. Every move is in the activity log with the model's reason; "Not spam" there brings the mail
+  rated by the language model chosen for the spam decision in the settings (OpenAI-compatible, e.g.
+  a local LM Studio) with a score from 0 to 100, never older mail and never mail already read or
+  answered elsewhere; the model gets sender, subject and the first 2,000 characters or so, no
+  attachments, and the settings warn when the server is not on a private host. Senders you have
+  written to are never rated. A slider per mailbox ("Move from ... %", 50 to 100, default 80) sets
+  from which score a mail is moved (into a spam folder you can choose per mailbox); mail is only
+  moved, never deleted, and lower scores stay where they are. The mailbox's spam page lists the last
+  100 ratings with time, sender, subject, score, the model's reason and whether the mail was moved.
+  Every move is in the activity log with the model's reason; "Not spam" there brings the mail
   back within 7 days and makes the sender known. The home page counts today's moves, and an optional
   sound plays when mail was moved
 - **Writing style:** a formal and an informal style guide per account, built from your sent mail, so
@@ -155,9 +158,12 @@ the list. Nothing is ever deleted for good; trash is a folder move.
 
 Under **Settings → Writing style** (per account) Mailbrain builds two guides from the sent folder,
 **Formal** and **Informal (first name)**, which agents receive with `get_instructions`. They are
-generated either by a **Language model endpoint** (**Settings → Language model**: any OpenAI-compatible
-service, local ones such as LM Studio or Ollama work) or by your **Connected agent**. You can edit them
-and regenerate them.
+generated either by a **language model** (**Settings → Language models**: add one or more servers, any
+OpenAI-compatible service, local ones such as LM Studio or Ollama work, each with a name, an address and
+an optional API key; then choose a server and a model for each task, **Writing style** and **Spam
+decision**; a small, fast model is enough for the spam decision) or by your **Connected agent**. You can
+edit them and regenerate them. An endpoint set up in an earlier version is taken over as the first server
+on update.
 
 <img src="docs/images/screenshot-writing-style.png" width="800" alt="Writing style settings with a formal guide generated from sent mail">
 
@@ -169,7 +175,7 @@ and regenerate them.
 - The embedding model runs locally. Only the model download itself goes to the internet (Hugging
   Face), apart from your mail servers and the update check on GitHub.
 - Mail text leaves your computer only in two cases: excerpts of sent mail go to the language-model
-  endpoint you configure when you generate a writing style (a local LM Studio or Ollama keeps them on
+  server you configure when you generate a writing style (a local LM Studio or Ollama keeps them on
   your machine; the page warns when the service is not in your network), and an agent you connect
   receives what it reads.
 - The MCP server listens on `127.0.0.1` only and refuses every request without a valid access key.

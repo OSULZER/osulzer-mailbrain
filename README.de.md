@@ -26,15 +26,18 @@ Ein kostenloses Werkzeug von [OSULZER](https://www.osulzer.at) für Windows, mac
 - **Aktivitätsprotokoll** mit dem Namen des Agents bei jedem Aufruf; Verschieben, Archivieren,
   Papierkorb und Markierungen lassen sich 7 Tage lang rückgängig machen
 - **Spam-Filter** (ein Schalter je Postfach, standardmäßig aus): Mail, die neu im Posteingang
-  ankommt, beurteilt der Sprachmodell-Endpunkt aus den Einstellungen (OpenAI-kompatibel, z. B. ein
-  lokales LM Studio), nie ältere Mails und nie Mails, die anderswo schon gelesen oder beantwortet
-  wurden; das Modell bekommt Absender, Betreff und etwa die ersten 2.000 Zeichen, keine Anhänge, und
-  die Einstellungen warnen, wenn der Endpunkt nicht auf einem privaten Host liegt. Absender, an die
-  du geschrieben hast, werden nie geprüft, und nur das Urteil „Spam“ verschiebt eine Mail (in einen
-  Spam-Ordner, den du je Postfach wählen kannst), bei „unsicher“ bleibt sie liegen. Jede
-  Verschiebung steht mit der Begründung des Modells im Aktivitätsprotokoll; „Kein Spam“ holt die
-  Mail dort innerhalb von 7 Tagen zurück und macht den Absender bekannt. Die Startseite zählt die
-  Verschiebungen von heute, optional spielt ein Ton, wenn Mail verschoben wurde
+  ankommt, bewertet das Sprachmodell, das in den Einstellungen für die Spam-Entscheidung gewählt ist
+  (OpenAI-kompatibel, z. B. ein lokales LM Studio), mit einem Wert von 0 bis 100, nie ältere Mails und
+  nie Mails, die anderswo schon gelesen oder beantwortet wurden; das Modell bekommt Absender, Betreff
+  und etwa die ersten 2.000 Zeichen, keine Anhänge, und die Einstellungen warnen, wenn der Server
+  nicht auf einem privaten Host liegt. Absender, an die du geschrieben hast, werden nie bewertet. Ein
+  Regler je Postfach („Verschieben ab ... %“, 50 bis 100, Standard 80) legt fest, ab welchem Wert eine
+  Mail verschoben wird (in einen Spam-Ordner, den du je Postfach wählen kannst); Mails werden nur
+  verschoben, nie gelöscht, niedrigere Werte bleiben liegen. Die Spam-Seite des Postfachs listet die
+  letzten 100 Bewertungen mit Zeit, Absender, Betreff, Wert, Begründung des Modells und ob die Mail
+  verschoben wurde. Jede Verschiebung steht mit der Begründung des Modells im Aktivitätsprotokoll;
+  „Kein Spam“ holt die Mail dort innerhalb von 7 Tagen zurück und macht den Absender bekannt. Die
+  Startseite zählt die Verschiebungen von heute, optional spielt ein Ton, wenn Mail verschoben wurde
 - **Schreibstil:** je Konto eine formelle und eine persönliche Schreibanleitung aus deinen gesendeten
   Mails, damit Agents wie du schreiben
 - **Anweisungen für Agents**, allgemein und je Konto, die jeder Agent zu Beginn liest
@@ -167,9 +170,12 @@ Verschieben in einen Ordner.
 
 Unter **Einstellungen → Schreibstil** (je Konto) erstellt Mailbrain aus dem Gesendet-Ordner zwei
 Anleitungen, **Formell** und **Persönlich**, die Agents mit `get_instructions` bekommen. Erzeugt werden
-sie entweder über einen **Sprachmodell-Endpunkt** (**Einstellungen → Sprachmodell**: jeder
-OpenAI-kompatible Dienst, auch lokale wie LM Studio oder Ollama) oder über deinen **Verbundenen
-Agenten**. Du kannst sie bearbeiten und neu erzeugen.
+sie entweder über ein **Sprachmodell** (**Einstellungen → Sprachmodelle**: einen oder mehrere Server
+hinzufügen, jeder OpenAI-kompatible Dienst, auch lokale wie LM Studio oder Ollama, mit Name, Adresse und
+optionalem API-Schlüssel; dann je Aufgabe, **Schreibstil** und **Spam-Entscheidung**, Server und Modell
+wählen; für die Spam-Entscheidung genügt ein kleines, schnelles Modell) oder über deinen **Verbundenen
+Agenten**. Du kannst sie bearbeiten und neu erzeugen. Ein Endpunkt aus einer früheren Version wird beim
+Update als erster Server übernommen.
 
 <img src="docs/images/screenshot-writing-style.png" width="800" alt="Einstellungen zum Schreibstil mit einer formellen Anleitung aus gesendeten Mails">
 
@@ -181,7 +187,7 @@ Agenten**. Du kannst sie bearbeiten und neu erzeugen.
 - Das Embedding-Modell läuft lokal. Ins Internet geht neben deinen Mailservern und der Update-Prüfung
   bei GitHub nur der Download des Modells (Hugging Face).
 - Mailtext verlässt deinen Rechner nur in zwei Fällen: Beim Erzeugen eines Schreibstils gehen Auszüge
-  der gesendeten Mails an den Sprachmodell-Endpunkt, den du einträgst (ein lokales LM Studio oder Ollama
+  der gesendeten Mails an den Sprachmodell-Server, den du einträgst (ein lokales LM Studio oder Ollama
   behält sie auf deinem Rechner; liegt der Dienst nicht in deinem Netz, warnt die Seite), und ein
   Agent, den du verbindest, bekommt, was er liest.
 - Der MCP-Server lauscht nur auf `127.0.0.1` und weist jede Anfrage ohne gültigen Zugangsschlüssel ab.
