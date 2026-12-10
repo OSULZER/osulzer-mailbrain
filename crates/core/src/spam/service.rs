@@ -19,7 +19,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::{one_line, parse, user_message, Verdict, SYSTEM_PROMPT, TOOL};
+use super::{one_line, parse, user_message, SYSTEM_PROMPT, TOOL};
 use crate::access::Grants;
 use crate::actions::lookup::{self, Location};
 use crate::actions::service::{ActionOutcome, ActionService};
@@ -37,6 +37,10 @@ use crate::{Db, Error, Result};
 pub const PASS_LIMIT: u32 = 20;
 /// The worker also wakes this often without a signal (entries that backed off become due).
 pub const WAKE_EVERY: Duration = Duration::from_secs(60);
+/// Temporary fixed threshold: a mail scoring at least this is moved. Task 3 replaces it with
+/// the mailbox's own threshold.
+const FIXED_THRESHOLD: u8 = 80;
+
 /// One verdict may take this long (a local model may have to load first); short in tests.
 const CHAT_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_secs(3)
@@ -322,6 +326,8 @@ async fn handle(
         model: m.model.clone(),
         api_key: api_key(secrets, key).map_err(Fault::Pass)?,
         no_thinking: m.no_thinking,
+        // Task 3 sets MAX_ANSWER_TOKENS here.
+        max_tokens: None,
     };
     let user = user_message(
         m.from_name.as_deref(),
@@ -351,7 +357,7 @@ async fn handle(
             return Ok(Handled::Stop);
         }
     };
-    if judged.verdict != Verdict::Spam {
+    if judged.score.is_none_or(|s| s < FIXED_THRESHOLD) {
         write(db, move |c| queue::complete(c, OBJECT, id, STAGE_SPAM)).await?;
         return Ok(Handled::Skipped);
     }
@@ -794,7 +800,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_spam_verdict_moves_the_mail_and_records_it() {
-        let mock = Mock::start(Reply::chat("SPAM\nEine gefälschte Rechnung.")).await;
+        let mock = Mock::start(Reply::chat("90\nEine gefälschte Rechnung.")).await;
         let f = fx(&mock.base_url);
         let id = f.mail(
             "<bad@x>",
@@ -856,8 +862,9 @@ mod tests {
     #[tokio::test]
     async fn ham_unsure_and_unreadable_answers_move_nothing() {
         for answer in [
-            "HAM\nEin Newsletter.",
-            "UNSURE\nUnklar.",
+            "10\nEin Newsletter.",
+            "50\nUnklar.",
+            "79\nKnapp darunter.",
             "Ich weiß es nicht.",
         ] {
             let mock = Mock::start(Reply::chat(answer)).await;
@@ -876,7 +883,7 @@ mod tests {
 
     #[tokio::test]
     async fn known_senders_and_own_addresses_never_reach_the_model() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         f.db.write(|c| {
             add_sent(c, "s1", 1, f.sent, 1, &["Friend@Good.de"], &[], "x", None);
@@ -894,7 +901,7 @@ mod tests {
 
     #[tokio::test]
     async fn seen_or_answered_mail_is_not_judged() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let seen = f.mail_with("<s@x>", "a@b.com", "x", Some("x"), &["\\Seen"]);
         let answered = f.mail_with("<a@x>", "a@b.com", "x", Some("x"), &["\\Answered"]);
@@ -941,7 +948,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_switched_off_filter_judges_nothing() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
         f.db.write(|c| {
@@ -958,7 +965,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_a_junk_folder_nothing_is_judged() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         f.db.write(|c| {
             c.execute("UPDATE folders SET role = NULL WHERE id = ?1", [f.junk])?;
@@ -974,7 +981,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_junk_folder_that_is_the_inbox_judges_nothing() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         f.db.write(|c| folders::set_role_override(c, f.acc, FolderRole::Junk, Some("INBOX")))
             .unwrap();
@@ -988,7 +995,7 @@ mod tests {
     async fn a_mail_moved_before_is_not_judged_and_teaches_nothing() {
         // The same Message-ID again: a mail rescued with another mail program, or a spammer
         // reusing the ID. Either way it is left alone, but its sender is not learnt.
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         f.db.write(|c| {
             spam::record_move(
@@ -1022,7 +1029,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_long_subject_keeps_the_activity_row_readable() {
-        let mock = Mock::start(Reply::chat("SPAM\nZu lang.")).await;
+        let mock = Mock::start(Reply::chat("90\nZu lang.")).await;
         let f = fx(&mock.base_url);
         let from = format!("{}@spam.com", "a".repeat(400));
         f.mail("<long@x>", &from, &"ü".repeat(5000), Some("x"));
@@ -1142,7 +1149,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_pending_text_stage_leaves_the_entry_for_later() {
-        let mock = Mock::start(Reply::chat("HAM\nok")).await;
+        let mock = Mock::start(Reply::chat("10\nok")).await;
         let f = fx(&mock.base_url);
         let id = f.mail("<1@x>", "a@b.com", "Betreff ohne Text", None);
         f.db.write(|c| queue::enqueue(c, "message", id, STAGE_TEXT))
@@ -1168,7 +1175,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_an_endpoint_the_entry_waits() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         f.db.write(|c| settings::set_llm_model(c, None)).unwrap();
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
@@ -1179,7 +1186,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_move_counts_as_a_failed_attempt() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
         f.imap
@@ -1197,7 +1204,7 @@ mod tests {
     #[tokio::test]
     async fn a_mail_read_while_the_model_answers_stays() {
         let mock = Mock::start(Reply::ChatAfter {
-            content: "SPAM\nx".into(),
+            content: "90\nx".into(),
             pause: Duration::from_millis(400),
         })
         .await;
@@ -1219,7 +1226,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_broken_mail_does_not_stop_the_pass() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let good = f.mail("<good@x>", "a@b.com", "x", Some("x"));
         let broken = f.mail("<broken@x>", "c@d.com", "y", Some("y"));
@@ -1238,7 +1245,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_pass_judges_at_most_twenty_mails() {
-        let mock = Mock::start(Reply::chat("HAM\nok")).await;
+        let mock = Mock::start(Reply::chat("10\nok")).await;
         let f = fx(&mock.base_url);
         for i in 0..25 {
             f.mail(&format!("<{i}@x>"), &format!("s{i}@b.com"), "x", Some("x"));
@@ -1253,7 +1260,7 @@ mod tests {
 
     #[tokio::test]
     async fn undo_of_the_activity_row_moves_back_and_makes_the_sender_known() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         f.mail("<bad@x>", "bad@spam.com", "x", Some("x"));
         f.imap.lock().unwrap().moves.push_back(Ok(Some((7, 55))));
@@ -1273,7 +1280,7 @@ mod tests {
     #[tokio::test]
     async fn the_filter_moves_whatever_rights_agents_have() {
         // No agent has a level for the account; the filter acts as the app.
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
         let none = Grants::Client {
@@ -1287,7 +1294,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_worker_runs_on_wake_and_shuts_down() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let (wake_tx, wake_rx) = watch::channel(0u64);
         let actions = Arc::new(ActionService::new(
@@ -1355,7 +1362,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_shutdown_during_the_move_still_records_it() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
         // The server takes a while to move: the shutdown arrives in the middle of it.
@@ -1400,7 +1407,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_record_does_not_repeat_the_move() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let id = f.mail("<1@x>", "a@b.com", "x", Some("x"));
         f.db.write(|c| {
@@ -1421,7 +1428,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_mail_without_a_sender_taken_back_teaches_nothing() {
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let no_sender = |id: i64| {
             f.db.write(|c| {
@@ -1449,7 +1456,7 @@ mod tests {
 
     #[tokio::test]
     async fn waiting_entries_do_not_use_up_the_pass() {
-        let mock = Mock::start(Reply::chat("HAM\nok")).await;
+        let mock = Mock::start(Reply::chat("10\nok")).await;
         let f = fx(&mock.base_url);
         let older = f.mail("<old@x>", "a@b.com", "x", Some("x"));
         let mut waiting = Vec::new();
@@ -1468,7 +1475,7 @@ mod tests {
     #[tokio::test]
     async fn writes_carry_the_time_they_happen() {
         // The pass started long ago (`now` = 1): rows and backoffs use the clock at the write.
-        let mock = Mock::start(Reply::chat("SPAM\nx")).await;
+        let mock = Mock::start(Reply::chat("90\nx")).await;
         let f = fx(&mock.base_url);
         let before = unix_now();
         let moved = f.mail("<1@x>", "a@b.com", "x", Some("x"));

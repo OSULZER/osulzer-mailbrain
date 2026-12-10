@@ -156,6 +156,7 @@ pub async fn generate_with_progress(
         model,
         api_key,
         no_thinking,
+        max_tokens: None,
     };
     let user = user_message(&samples);
     let mails = samples.samples.len() as u32;

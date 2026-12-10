@@ -26,6 +26,8 @@ pub struct Endpoint {
     /// Asks the model not to think first (`chat_template_kwargs.enable_thinking: false`,
     /// understood by llama.cpp, vLLM and LM Studio; OpenAI rejects it, so it is a setting).
     pub no_thinking: bool,
+    /// Caps the length of the answer (`max_tokens`); `None` leaves it to the server.
+    pub max_tokens: Option<u32>,
 }
 
 impl std::fmt::Debug for Endpoint {
@@ -258,6 +260,9 @@ fn chat_request(
     });
     if ep.no_thinking {
         body["chat_template_kwargs"] = json!({"enable_thinking": false});
+    }
+    if let Some(n) = ep.max_tokens {
+        body["max_tokens"] = json!(n);
     }
     let req = http.post(format!("{base}/chat/completions")).json(&body);
     authorize(req, ep)
@@ -638,6 +643,7 @@ mod tests {
             model: "m1".into(),
             api_key: Some("k".into()),
             no_thinking: false,
+            max_tokens: None,
         }
     }
 
@@ -681,6 +687,34 @@ mod tests {
         );
         let req = mock.requests().remove(0);
         assert!(req.contains("\"chat_template_kwargs\":{\"enable_thinking\":false}"));
+    }
+
+    #[tokio::test]
+    async fn max_tokens_is_sent_only_when_set() {
+        let mock = Mock::start(Reply::chat("OK")).await;
+        let capped = Endpoint {
+            max_tokens: Some(400),
+            ..ep(&mock.base_url)
+        };
+        chat(&capped, "s", "u", Duration::from_secs(5))
+            .await
+            .unwrap();
+        chat(&ep(&mock.base_url), "s", "u", Duration::from_secs(5))
+            .await
+            .unwrap();
+        let reqs = mock.requests();
+        assert!(reqs[0].contains("\"max_tokens\":400"), "{}", reqs[0]);
+        assert!(!reqs[1].contains("max_tokens"), "{}", reqs[1]);
+        // The streamed request carries it too.
+        let mock = Mock::start(Reply::chat("OK")).await;
+        let capped = Endpoint {
+            max_tokens: Some(400),
+            ..ep(&mock.base_url)
+        };
+        chat_streaming(&capped, "s", "u", LIMITS, &|_| {})
+            .await
+            .unwrap();
+        assert!(mock.requests()[0].contains("\"max_tokens\":400"));
     }
 
     #[tokio::test]

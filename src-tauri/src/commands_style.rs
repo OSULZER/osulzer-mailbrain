@@ -626,6 +626,7 @@ fn saved_endpoint(
         model,
         api_key,
         no_thinking,
+        max_tokens: None,
     })
 }
 
