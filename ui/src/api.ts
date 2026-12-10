@@ -333,15 +333,47 @@ export interface StyleSettings {
   jobs: JobView[];
 }
 
-/** Mirrors `LlmSettings`; the API key itself never reaches the window. */
-export interface LlmSettings {
-  base_url: string | null;
-  model: string | null;
-  has_api_key: boolean;
-  is_private: boolean;
-  char_budget: number;
+/** Mirrors `LlmServerView` (src-tauri/src/commands_llm.rs); the API key itself never reaches the window. */
+export interface LlmServer {
+  id: number;
+  name: string;
+  base_url: string;
+  has_key: boolean;
+  /** The host is local or in a private network, so mails stay in the network. */
+  private: boolean;
+  /** The tasks (`style`, `spam`) that use the server. */
+  used_by: string[];
+}
+
+/** The task names the backend uses. */
+export type LlmTask = 'style' | 'spam';
+
+/** Mirrors `TaskView`: the server and model of one task. */
+export interface LlmTaskView {
+  server_id: number;
+  model: string;
   /** Requests ask the model not to think first. */
   no_thinking: boolean;
+}
+
+/** Mirrors `LlmTasks`. */
+export interface LlmTasks {
+  style: LlmTaskView | null;
+  spam: LlmTaskView | null;
+  /** Character budget for the mails shown to the style generator. */
+  char_budget: number;
+}
+
+/** Mirrors `Rating` (crates/core/src/db/spam.rs): one rating of the spam model; `ts` is unix seconds. */
+export interface SpamRating {
+  id: number;
+  ts: number;
+  from_addr: string;
+  subject: string | null;
+  /** 0 to 100; `null`: the answer held no usable score. */
+  score: number | null;
+  moved: boolean;
+  reason: string;
 }
 
 /** Mirrors `SpamSettings` (src-tauri/src/commands_spam.rs): the spam filter of one account. */
@@ -351,6 +383,8 @@ export interface SpamSettings {
   endpoint_set: boolean;
   /** The endpoint is on a private host: mail content stays local. */
   endpoint_private: boolean;
+  /** The mailbox moves mail rated at or above this value (50 to 100). */
+  threshold: number;
   /** Path of the junk folder; `null`: there is none and the filter moves nothing. */
   junk_folder: string | null;
   /** The junk folder is the inbox itself (a wrong choice): the filter moves nothing. */
@@ -472,17 +506,33 @@ export const api = {
   /** `overwriteEdited`: the user confirmed replacing the hand-edited guides as they are now. */
   generateStyleGuides: (id: number, registers: StyleRegister[], overwriteEdited: boolean) =>
     invoke<StyleSettings>('generate_style_guides', { accountId: id, registers, overwriteEdited }),
-  getLlmSettings: () => invoke<LlmSettings>('get_llm_settings'),
-  setLlmSettings: (baseUrl: string | null, model: string | null, charBudget: number, noThinking: boolean) =>
-    invoke<LlmSettings>('set_llm_settings', { baseUrl, model, charBudget, noThinking }),
+  listLlmServers: () => invoke<LlmServer[]>('list_llm_servers'),
+  /** `key`: `null` or empty adds the server without a key. */
+  addLlmServer: (name: string, baseUrl: string, key: string | null) =>
+    invoke<LlmServer>('add_llm_server', { name, baseUrl, key }),
+  /** Changes name and address; key and task assignments stay. */
+  updateLlmServer: (id: number, name: string, baseUrl: string) =>
+    invoke<LlmServer>('update_llm_server', { id, name, baseUrl }),
   /** `null` removes the stored key. */
-  setLlmApiKey: (key: string | null) => invoke<LlmSettings>('set_llm_api_key', { key }),
-  listLlmModels: () => invoke<string[]>('list_llm_models'),
-  /** Answers with the message for the result of the test request. */
-  testLlmEndpoint: () => invoke<UiMessage>('test_llm_endpoint'),
+  setLlmServerKey: (id: number, key: string | null) => invoke<void>('set_llm_server_key', { id, key }),
+  /** Refused with `llm_server_in_use` while a task uses the server. */
+  removeLlmServer: (id: number) => invoke<void>('remove_llm_server', { id }),
+  listLlmServerModels: (id: number) => invoke<string[]>('list_llm_server_models', { id }),
+  /** With a model one short question is asked of it; with `null` only the model list is fetched. */
+  testLlmServer: (id: number, model: string | null) => invoke<UiMessage>('test_llm_server', { id, model }),
+  getLlmTasks: () => invoke<LlmTasks>('get_llm_tasks'),
+  /** `serverId` and `model` both `null` clears the task. */
+  setLlmTask: (task: LlmTask, serverId: number | null, model: string | null, noThinking: boolean) =>
+    invoke<void>('set_llm_task', { task, serverId, model, noThinking }),
+  setStyleCharBudget: (value: number) => invoke<void>('set_style_char_budget', { value }),
   getSpamSettings: (accountId: number) => invoke<SpamSettings>('get_spam_settings', { accountId }),
   /** Refused with `spam_no_endpoint` when switching on without an endpoint and a model. */
   setSpamFilter: (accountId: number, on: boolean) => invoke<SpamSettings>('set_spam_filter', { accountId, on }),
+  /** `value` from 50 to 100, else refused with `spam_threshold_range`. */
+  setSpamThreshold: (accountId: number, value: number) =>
+    invoke<SpamSettings>('set_spam_threshold', { accountId, value }),
+  /** The last 100 ratings of the mailbox, newest first. */
+  getSpamRatings: (accountId: number) => invoke<SpamRating[]>('get_spam_ratings', { accountId }),
   /** The sound switch applies to all accounts. */
   setSpamSound: (on: boolean) => invoke<void>('set_spam_sound', { on }),
   /** One entry for every account with the filter on (also with 0), none for the others; `since` is unix seconds. */

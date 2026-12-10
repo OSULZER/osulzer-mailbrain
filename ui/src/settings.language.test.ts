@@ -8,7 +8,7 @@ vi.mock('./api', async (importOriginal) => {
     ...real,
     api: {
       getStatus: m(), getLanguage: m(), setUiLanguage: m(), getAccountSettings: m(), getAccountAccess: m(), setMailLanguage: m(),
-      getAttachmentSettings: m(), getInstructionsSettings: m(), getLlmSettings: m(),
+      getAttachmentSettings: m(), getInstructionsSettings: m(), listLlmServers: m(), getLlmTasks: m(),
       getIndexStatus: m(), onIndex: m(), onActivity: m(), getActivityUnseen: m(), markActivitySeen: m(),
     },
   };

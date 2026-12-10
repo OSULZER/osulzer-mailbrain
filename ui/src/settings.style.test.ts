@@ -233,7 +233,7 @@ test('endpoint not ready disables generate and links to llm page', async () => {
   const { root } = await open(openLlm);
   expect(btn(root, 'Neu erzeugen', 0).disabled).toBe(true);
   expect(btn(root, 'Neu erzeugen', 1).disabled).toBe(true);
-  expect(root.textContent).toContain('Zuerst einen Endpunkt unter „Sprachmodell“ einrichten.');
+  expect(root.textContent).toContain('Zuerst einen Endpunkt unter „Sprachmodelle“ einrichten.');
   root.querySelector<HTMLButtonElement>('#set-style-open-llm')!.click();
   expect(openLlm).toHaveBeenCalled();
 });

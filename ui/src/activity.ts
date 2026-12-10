@@ -47,6 +47,8 @@ interface SpamParams {
   from: string | null;
   subject: string | null;
   reason: string | null;
+  /** The 0 to 100 rating of the model, when there is one. */
+  score: number | null;
 }
 
 function spamParams(e: ActivityEntry): SpamParams {
@@ -58,7 +60,16 @@ function spamParams(e: ActivityEntry): SpamParams {
   }
   const obj = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {};
   const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
-  return { from: text(obj.from), subject: text(obj.subject), reason: text(obj.reason) };
+  const score = typeof obj.score === 'number' && Number.isFinite(obj.score) ? obj.score : null;
+  return { from: text(obj.from), subject: text(obj.subject), reason: text(obj.reason), score };
+}
+
+/** The score and the reason of a filter row as one line: `92 % – reason`; the reason alone says so. */
+function spamVerdict(p: SpamParams): string | null {
+  if (p.score !== null) {
+    return p.reason ? t('activity.spam_score', { score: p.score, reason: p.reason }) : t('activity.spam_score_only', { score: p.score });
+  }
+  return p.reason ? t('activity.spam_reason', { reason: p.reason }) : null;
 }
 
 function senderAndSubject(e: ActivityEntry): string | null {
@@ -133,8 +144,8 @@ export function mountActivity(panel: HTMLElement, onNewest?: (id: number) => voi
     body.append(head);
     const mail = senderAndSubject(e);
     if (mail) body.append(el('span', 'entry-mail', mail));
-    const reason = spam ? spamParams(e).reason : null;
-    if (reason) body.append(el('span', 'entry-reason', t('activity.spam_reason', { reason })));
+    const verdict = spam ? spamVerdict(spamParams(e)) : null;
+    if (verdict) body.append(el('span', 'entry-reason', verdict));
     body.append(el('span', 'entry-result', messageText(e.result)));
     li.append(body);
 

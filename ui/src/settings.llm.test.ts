@@ -1,5 +1,5 @@
-import { beforeEach, expect, test, vi } from 'vitest';
-import type { LlmSettings } from './api';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { LlmServer, LlmTasks, SpamSettings } from './api';
 
 vi.mock('./api', async (importOriginal) => {
   const real = await importOriginal<typeof import('./api')>();
@@ -7,247 +7,516 @@ vi.mock('./api', async (importOriginal) => {
   return {
     ...real,
     api: {
-      ...real.api, getLlmSettings: m(), setLlmSettings: m(), setLlmApiKey: m(), listLlmModels: m(), testLlmEndpoint: m(),
+      ...real.api,
+      listLlmServers: m(), addLlmServer: m(), updateLlmServer: m(), setLlmServerKey: m(), removeLlmServer: m(),
+      listLlmServerModels: m(), testLlmServer: m(), getLlmTasks: m(), setLlmTask: m(), setStyleCharBudget: m(),
+      getSpamSettings: m(),
     },
   };
 });
 
 const { api } = await import('./api');
 const { createLlmSettings } = await import('./settings/llm');
+const { setLanguage } = await import('./i18n');
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
-const llm = (over: Partial<LlmSettings> = {}): LlmSettings => ({
-  base_url: 'http://192.168.0.10:1234/v1', model: 'qwen3', has_api_key: false, is_private: true, char_budget: 30000, no_thinking: false, ...over,
+
+const server = (over: Partial<LlmServer> = {}): LlmServer => ({
+  id: 1, name: 'Lokal', base_url: 'http://192.168.0.10:1234/v1', has_key: false, private: true, used_by: [], ...over,
 });
+const tasks = (over: Partial<LlmTasks> = {}): LlmTasks => ({ style: null, spam: null, char_budget: 30000, ...over });
+const spam = (over: Partial<SpamSettings> = {}): SpamSettings => ({
+  enabled: false, endpoint_set: true, endpoint_private: true, threshold: 80, junk_folder: 'Spam', junk_is_inbox: false,
+  sound: false, waiting: 0, ...over,
+});
+
+const SPAM_NOTICE = 'Achtung: Der Spam-Filter ist für mindestens ein Postfach eingeschaltet. Von neu eintreffenden Mails werden Absender, Betreff und der Anfang des Textes an diesen Dienst geschickt.';
+const STYLE_WARNING = 'Achtung: Beim Erzeugen werden Auszüge deiner gesendeten Mails an diesen Dienst geschickt.';
+
+type Switch = HTMLElement & { checked: boolean; disabled: boolean };
 
 beforeEach(() => {
   vi.resetAllMocks();
   document.body.replaceChildren();
-  vi.mocked(api.getLlmSettings).mockResolvedValue(llm());
+  vi.mocked(api.listLlmServers).mockResolvedValue([server()]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks());
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam());
+  vi.mocked(api.listLlmServerModels).mockResolvedValue([]);
+  vi.mocked(api.setLlmTask).mockResolvedValue(undefined);
 });
+afterEach(() => setLanguage('de'));
 
-async function open() {
-  const page = createLlmSettings();
+async function open(ids: number[] = [7]) {
+  const page = createLlmSettings(async () => ids);
   document.body.append(page.root);
   await settle();
-  return page.root;
+  await settle();
+  return page;
 }
 const btn = (root: HTMLElement, text: string) => [...root.querySelectorAll('button')].find((b) => b.textContent === text)!;
 const input = (root: HTMLElement, id: string) => root.querySelector<HTMLInputElement>(`#${id}`)!;
-const shown = (root: HTMLElement) => {
-  const w = root.querySelector<HTMLElement>('.warning')!;
-  return !w.hidden && w.textContent === WARNING;
+const select = (root: HTMLElement, id: string) => root.querySelector<HTMLSelectElement>(`#${id}`)!;
+const sw = (root: HTMLElement, id: string) => root.querySelector<Switch>(`#${id}`)!;
+const row = (root: HTMLElement, id: number) => root.querySelector<HTMLElement>(`#set-llm-server-${id}`)!;
+const alerts = (root: HTMLElement) =>
+  [...root.querySelectorAll<HTMLElement>('.error[role="alert"]')].filter((e) => !e.hidden).map((e) => e.textContent);
+const type = (el: HTMLInputElement, value: string, event = 'input') => {
+  el.value = value;
+  el.dispatchEvent(new Event(event, { bubbles: true }));
 };
-const WARNING = 'Achtung: Beim Erzeugen werden Auszüge deiner gesendeten Mails an diesen Dienst geschickt.';
+const pick = (el: HTMLSelectElement, value: string) => {
+  el.value = value;
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const toggle = (s: Switch) => {
+  s.checked = !s.checked;
+  s.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const submit = (form: HTMLElement) => form.dispatchEvent(new Event('submit', { cancelable: true }));
+const spamNotice = (root: HTMLElement) => {
+  const n = root.querySelector<HTMLElement>('.spam-notice')!;
+  return !n.hidden && n.textContent === SPAM_NOTICE;
+};
+const styleWarning = (root: HTMLElement) => {
+  const n = root.querySelector<HTMLElement>('.style-notice')!;
+  return !n.hidden && n.textContent === STYLE_WARNING;
+};
 
-test('loads the saved values', async () => {
-  const root = await open();
-  expect(input(root, 'set-llm-url').value).toBe('http://192.168.0.10:1234/v1');
-  expect(input(root, 'set-llm-model').value).toBe('qwen3');
+// --- server list ---
+
+test('the server section lists name, address, key mark and the tasks that use the server', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([
+    server({ id: 1, has_key: true, used_by: ['style', 'spam'] }),
+    server({ id: 2, name: 'Cloud', base_url: 'https://api.example.com/v1', private: false }),
+  ]);
+  const { root } = await open();
+  expect(root.querySelector('#set-llm-servers-title')!.textContent).toBe('Server');
+  const a = row(root, 1).textContent!;
+  expect(a).toContain('Lokal');
+  expect(a).toContain('http://192.168.0.10:1234/v1');
+  expect(a).toContain('Schlüssel gesetzt');
+  expect(a).toContain('Schreibstil, Spam-Entscheidung');
+  const b = row(root, 2).textContent!;
+  expect(b).toContain('Kein Schlüssel');
+  expect(b).not.toContain('Schreibstil');
+});
+
+test('server names, addresses and model names are text, never markup', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ name: '<img src=x onerror=alert(1)>', used_by: ['spam'] })]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: '<b>m</b>', no_thinking: false } }));
+  vi.mocked(api.listLlmServerModels).mockResolvedValue(['<i>x</i>']);
+  const { root } = await open();
+  expect(root.querySelector('img, b, i')).toBeNull();
+  expect(row(root, 1).textContent).toContain('<img src=x onerror=alert(1)>');
+});
+
+test('a load error is shown and nothing else breaks', async () => {
+  vi.mocked(api.listLlmServers).mockRejectedValue('Datenbankfehler.');
+  const { root } = await open();
+  expect(alerts(root)).toEqual(['Datenbankfehler.']);
+});
+
+test('adding a server sends name, address and an optional key and clears the form', async () => {
+  vi.mocked(api.addLlmServer).mockResolvedValue(server({ id: 5, name: 'Neu', has_key: true }));
+  const { root } = await open();
+  expect(input(root, 'set-llm-add-key').type).toBe('password');
+  type(input(root, 'set-llm-add-name'), ' Neu ');
+  type(input(root, 'set-llm-add-url'), 'http://10.0.0.1:1234');
+  type(input(root, 'set-llm-add-key'), 'sk-secret');
+  submit(root.querySelector('#set-llm-add')!);
+  await settle();
+  expect(api.addLlmServer).toHaveBeenCalledWith('Neu', 'http://10.0.0.1:1234', 'sk-secret');
+  expect(row(root, 5).textContent).toContain('Neu');
+  expect(input(root, 'set-llm-add-name').value).toBe('');
+  expect(input(root, 'set-llm-add-key').value).toBe('');
+});
+
+test('adding without a key sends null; a refusal stays in the form and the typed values stay', async () => {
+  vi.mocked(api.addLlmServer).mockRejectedValue({ code: 'llm_server_name_taken' });
+  const { root } = await open();
+  type(input(root, 'set-llm-add-name'), 'Lokal');
+  type(input(root, 'set-llm-add-url'), 'http://x');
+  submit(root.querySelector('#set-llm-add')!);
+  await settle();
+  expect(api.addLlmServer).toHaveBeenCalledWith('Lokal', 'http://x', null);
+  expect(alerts(root)).toEqual(['Ein Server mit diesem Namen gibt es schon.']);
+  expect(input(root, 'set-llm-add-name').value).toBe('Lokal');
+  expect(root.querySelectorAll('#set-llm-servers > li')).toHaveLength(1);
+});
+
+test('editing changes name and address and keeps the rest', async () => {
+  vi.mocked(api.updateLlmServer).mockResolvedValue(server({ name: 'Umbenannt', base_url: 'http://h/v1' }));
+  const { root } = await open();
+  btn(row(root, 1), 'Bearbeiten').click();
+  expect(input(root, 'set-llm-name-1').value).toBe('Lokal');
+  type(input(root, 'set-llm-name-1'), 'Umbenannt');
+  type(input(root, 'set-llm-url-1'), 'http://h');
+  submit(root.querySelector('#set-llm-edit-1')!);
+  await settle();
+  expect(api.updateLlmServer).toHaveBeenCalledWith(1, 'Umbenannt', 'http://h');
+  expect(row(root, 1).textContent).toContain('Umbenannt');
+  expect(root.querySelector('#set-llm-edit-1')).toBeNull();
+});
+
+test('editing can be cancelled and a refusal shows in the row', async () => {
+  vi.mocked(api.updateLlmServer).mockRejectedValue({ code: 'llm_url_example' });
+  const { root } = await open();
+  btn(row(root, 1), 'Bearbeiten').click();
+  submit(root.querySelector('#set-llm-edit-1')!);
+  await settle();
+  expect(alerts(root)).toEqual(['Bitte eine Adresse wie http://192.168.1.10:1234/v1 eingeben.']);
+  btn(row(root, 1), 'Abbrechen').click();
+  expect(root.querySelector('#set-llm-edit-1')).toBeNull();
+});
+
+test('the key field is a password field that is empty even when a key is stored', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ has_key: true })]);
+  const { root } = await open();
+  const key = input(root, 'set-llm-key-1');
+  expect(key.type).toBe('password');
+  expect(key.value).toBe('');
+  expect(row(root, 1).textContent).toContain('Schlüssel gesetzt');
+});
+
+test('saving an empty key field does nothing; a typed key is saved and the field cleared', async () => {
+  vi.mocked(api.setLlmServerKey).mockResolvedValue(undefined);
+  const { root } = await open();
+  btn(row(root, 1), 'Schlüssel speichern').click();
+  await settle();
+  expect(api.setLlmServerKey).not.toHaveBeenCalled();
+
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ has_key: true })]);
+  type(input(root, 'set-llm-key-1'), '  sk-1  ');
+  btn(row(root, 1), 'Schlüssel speichern').click();
+  await settle();
+  expect(api.setLlmServerKey).toHaveBeenCalledWith(1, 'sk-1');
+  expect(input(root, 'set-llm-key-1').value).toBe('');
+  expect(row(root, 1).textContent).toContain('Schlüssel gesetzt');
+});
+
+test('"Schlüssel entfernen" exists only with a key and clears it', async () => {
+  let { root } = await open();
+  expect(btn(row(root, 1), 'Schlüssel entfernen')).toBeUndefined();
+  document.body.replaceChildren();
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ has_key: true })]);
+  vi.mocked(api.setLlmServerKey).mockResolvedValue(undefined);
+  ({ root } = await open());
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ has_key: false })]);
+  btn(row(root, 1), 'Schlüssel entfernen').click();
+  await settle();
+  expect(api.setLlmServerKey).toHaveBeenCalledWith(1, null);
+  expect(row(root, 1).textContent).toContain('Kein Schlüssel');
+});
+
+test('removing a server removes its row', async () => {
+  vi.mocked(api.removeLlmServer).mockResolvedValue(undefined);
+  const { root } = await open();
+  btn(row(root, 1), 'Entfernen').click();
+  await settle();
+  expect(api.removeLlmServer).toHaveBeenCalledWith(1);
+  expect(row(root, 1)).toBeNull();
+});
+
+test('a refused removal says which tasks use the server, in words, from used_by', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ used_by: ['style', 'spam'] })]);
+  vi.mocked(api.removeLlmServer).mockRejectedValue({ code: 'llm_server_in_use', params: { tasks: 'style, spam' } });
+  const { root } = await open();
+  btn(row(root, 1), 'Entfernen').click();
+  await settle();
+  expect(api.removeLlmServer).toHaveBeenCalledWith(1);
+  expect(row(root, 1)).not.toBeNull();
+  expect(alerts(root)).toEqual([
+    'Der Server wird noch für Schreibstil, Spam-Entscheidung verwendet. Bitte zuerst eine andere Zuweisung wählen.',
+  ]);
+});
+
+test('a removal where only the key could not be deleted shows that message', async () => {
+  vi.mocked(api.removeLlmServer).mockRejectedValue({ code: 'llm_key_delete_failed' });
+  const { root } = await open();
+  btn(row(root, 1), 'Entfernen').click();
+  await settle();
+  expect(alerts(root)).toEqual(['Der Server wurde entfernt, aber sein Schlüssel konnte nicht aus dem Schlüsselbund gelöscht werden.']);
+});
+
+test('the test button of a row tests the server without a model', async () => {
+  vi.mocked(api.testLlmServer).mockResolvedValue({ code: 'llm_server_ok' });
+  const { root } = await open();
+  btn(row(root, 1), 'Testen').click();
+  await settle();
+  expect(api.testLlmServer).toHaveBeenCalledWith(1, null);
+  expect(row(root, 1).textContent).toContain('Verbindung in Ordnung.');
+  vi.mocked(api.testLlmServer).mockRejectedValue({ code: 'llm_unreachable' });
+  btn(row(root, 1), 'Testen').click();
+  await settle();
+  expect(alerts(root)).toEqual(['Der Dienst ist nicht erreichbar.']);
+});
+
+// --- the two task sections ---
+
+test('a stored assignment fills server, model and the thinking switch of its section', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ id: 1 }), server({ id: 2, name: 'Zwei' })]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({
+    style: { server_id: 2, model: 'big', no_thinking: true },
+    spam: { server_id: 1, model: 'small', no_thinking: false },
+  }));
+  const { root } = await open();
+  expect(root.querySelector('#set-llm-style-title')!.textContent).toBe('Schreibstil');
+  expect(root.querySelector('#set-llm-spam-title')!.textContent).toBe('Spam-Entscheidung');
+  expect(select(root, 'set-llm-style-server').value).toBe('2');
+  expect(input(root, 'set-llm-style-model').value).toBe('big');
+  expect(sw(root, 'set-llm-style-no-thinking').checked).toBe(true);
+  expect(select(root, 'set-llm-spam-server').value).toBe('1');
+  expect(input(root, 'set-llm-spam-model').value).toBe('small');
+  expect(sw(root, 'set-llm-spam-no-thinking').checked).toBe(false);
+  const options = [...select(root, 'set-llm-spam-server').options].map((o) => o.textContent);
+  expect(options).toEqual(['Keiner', 'Lokal', 'Zwei']);
+  expect(root.textContent).toContain('kleines, schnelles Modell');
   expect(input(root, 'set-llm-budget').value).toBe('30000');
 });
 
-test('a late load does not overwrite typed values but fills the untouched ones', async () => {
-  let answer!: (s: LlmSettings) => void;
-  vi.mocked(api.getLlmSettings).mockImplementation(() => new Promise((r) => { answer = r; }));
-  const root = await open();
-  const url = input(root, 'set-llm-url');
-  url.value = 'http://192.168.0.20:8080';
-  url.dispatchEvent(new Event('input', { bubbles: true }));
-  answer(llm());
-  await settle();
-  expect(url.value).toBe('http://192.168.0.20:8080');
-  expect(input(root, 'set-llm-model').value).toBe('qwen3');
-  expect(input(root, 'set-llm-budget').value).toBe('30000');
+test('the models of the assigned server are offered as suggestions and a stored model outside the list stays', async () => {
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'old', no_thinking: false } }));
+  vi.mocked(api.listLlmServerModels).mockResolvedValue(['qwen3', 'llama3']);
+  const { root } = await open();
+  expect(api.listLlmServerModels).toHaveBeenCalledWith(1);
+  const list = root.querySelector<HTMLDataListElement>('#set-llm-spam-models')!;
+  expect([...list.options].map((o) => o.value)).toEqual(['qwen3', 'llama3']);
+  expect(input(root, 'set-llm-spam-model').getAttribute('list')).toBe('set-llm-spam-models');
+  expect(input(root, 'set-llm-spam-model').value).toBe('old');
 });
 
-test('nothing can be saved before the first load answered', async () => {
-  let answer!: (s: LlmSettings) => void;
-  vi.mocked(api.getLlmSettings).mockImplementation(() => new Promise((r) => { answer = r; }));
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm({ model: 'm2' }));
-  const root = await open();
-  const model = input(root, 'set-llm-model');
-  model.value = 'm2';
-  model.dispatchEvent(new Event('input', { bubbles: true }));
-  const budget = input(root, 'set-llm-budget');
-  budget.value = '30000';
-  budget.dispatchEvent(new Event('input', { bubbles: true }));
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+test('choosing a server loads its models; with an empty model nothing is saved and no error shows', async () => {
+  vi.mocked(api.listLlmServerModels).mockResolvedValue(['a', 'b']);
+  const { root } = await open();
+  pick(select(root, 'set-llm-spam-server'), '1');
   await settle();
-  expect(api.setLlmSettings).not.toHaveBeenCalled();
-  for (const text of ['Speichern', 'Verbindung testen', 'Modelle laden', 'Schlüssel entfernen']) {
-    expect(btn(root, text).disabled).toBe(true);
-  }
-  answer(llm());
-  await settle();
-  expect(btn(root, 'Speichern').disabled).toBe(false);
-  expect(model.value).toBe('m2');
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-  await settle();
-  expect(api.setLlmSettings).toHaveBeenCalledWith('http://192.168.0.10:1234/v1', 'm2', 30000, false);
+  expect(api.listLlmServerModels).toHaveBeenCalledWith(1);
+  expect([...root.querySelector<HTMLDataListElement>('#set-llm-spam-models')!.options].map((o) => o.value)).toEqual(['a', 'b']);
+  expect(api.setLlmTask).not.toHaveBeenCalled();
+  expect(alerts(root)).toEqual([]);
 });
 
-test('the buttons work again after a failed first load', async () => {
-  vi.mocked(api.getLlmSettings).mockRejectedValue('Datenbankfehler.');
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm());
-  const root = await open();
-  expect(root.querySelector('.error:not([hidden])')!.textContent).toBe('Datenbankfehler.');
-  for (const text of ['Speichern', 'Verbindung testen', 'Modelle laden']) {
-    expect(btn(root, text).disabled).toBe(false);
-  }
-  input(root, 'set-llm-url').value = 'http://192.168.0.10:1234/v1';
-  input(root, 'set-llm-model').value = 'qwen3';
-  input(root, 'set-llm-budget').value = '30000';
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+test('a typed model is saved on change, not per keystroke', async () => {
+  const { root } = await open();
+  pick(select(root, 'set-llm-spam-server'), '1');
   await settle();
-  expect(api.setLlmSettings).toHaveBeenCalledWith('http://192.168.0.10:1234/v1', 'qwen3', 30000, false);
+  const model = input(root, 'set-llm-spam-model');
+  type(model, 'qw');
+  type(model, 'qwen-typed');
+  expect(api.setLlmTask).not.toHaveBeenCalled();
+  model.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(api.setLlmTask).toHaveBeenCalledTimes(1);
+  expect(api.setLlmTask).toHaveBeenCalledWith('spam', 1, 'qwen-typed', false);
 });
 
-test('a successful save after a failed first load clears the load error', async () => {
-  vi.mocked(api.getLlmSettings).mockRejectedValue('Datenbankfehler.');
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm());
-  const root = await open();
-  expect(root.querySelector('.error:not([hidden])')!.textContent).toBe('Datenbankfehler.');
-  input(root, 'set-llm-budget').value = '30000';
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+test('choosing a server while a model is there saves both; the switch saves with the current values', async () => {
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ style: { server_id: 1, model: 'm', no_thinking: false } }));
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ id: 1 }), server({ id: 2, name: 'Zwei' })]);
+  const { root } = await open();
+  pick(select(root, 'set-llm-style-server'), '2');
   await settle();
-  expect(root.querySelector('.error:not([hidden])')).toBeNull();
-  expect(root.querySelector<HTMLElement>('.llm-result')!.textContent).toBe('Gespeichert.');
+  expect(api.setLlmTask).toHaveBeenLastCalledWith('style', 2, 'm', false);
+  toggle(sw(root, 'set-llm-style-no-thinking'));
+  await settle();
+  expect(api.setLlmTask).toHaveBeenLastCalledWith('style', 2, 'm', true);
 });
 
-test('warning only for public host', async () => {
-  let root = await open();
-  expect(shown(root)).toBe(false);
+test('choosing none clears the task', async () => {
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: true } }));
+  const { root } = await open();
+  pick(select(root, 'set-llm-spam-server'), '');
+  await settle();
+  expect(api.setLlmTask).toHaveBeenCalledWith('spam', null, null, false);
+  expect(input(root, 'set-llm-spam-model').value).toBe('');
+});
+
+test('a saved task refreshes the list of who uses which server', async () => {
+  const { root } = await open();
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ used_by: ['spam'] })]);
+  type(input(root, 'set-llm-spam-model'), 'm');
+  pick(select(root, 'set-llm-spam-server'), '1');
+  await settle();
+  await settle();
+  expect(api.setLlmTask).toHaveBeenCalledWith('spam', 1, 'm', false);
+  expect(row(root, 1).textContent).toContain('Spam-Entscheidung');
+});
+
+test('a refused save shows the error in its section', async () => {
+  vi.mocked(api.setLlmTask).mockRejectedValue({ code: 'llm_need_model' });
+  const { root } = await open();
+  pick(select(root, 'set-llm-spam-server'), '1');
+  type(input(root, 'set-llm-spam-model'), 'x', 'change');
+  await settle();
+  expect(alerts(root)).toEqual(['Bitte ein Modell wählen.']);
+});
+
+test('a failed model listing leaves the field usable and shows the error inline', async () => {
+  vi.mocked(api.listLlmServerModels).mockRejectedValue({ code: 'llm_unreachable' });
+  const { root } = await open();
+  pick(select(root, 'set-llm-spam-server'), '1');
+  await settle();
+  expect(alerts(root)).toEqual(['Der Dienst ist nicht erreichbar.']);
+  const model = input(root, 'set-llm-spam-model');
+  expect(model.disabled).toBe(false);
+  type(model, 'by-hand', 'change');
+  await settle();
+  expect(api.setLlmTask).toHaveBeenCalledWith('spam', 1, 'by-hand', false);
+});
+
+test('the test button of a section tests server and the model currently in the field', async () => {
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'small', no_thinking: false } }));
+  vi.mocked(api.testLlmServer).mockResolvedValue({ code: 'llm_test_ok', params: { model: 'typed' } });
+  const { root } = await open();
+  const section = root.querySelector<HTMLElement>('#set-llm-spam-section')!;
+  expect(btn(section, 'Verbindung testen').disabled).toBe(false);
+  type(input(root, 'set-llm-spam-model'), 'typed');
+  btn(section, 'Verbindung testen').click();
+  await settle();
+  expect(api.testLlmServer).toHaveBeenCalledWith(1, 'typed');
+  expect(section.textContent).toContain('Verbindung in Ordnung (Modell typed).');
+});
+
+test('the test button of a section is disabled while no server is chosen', async () => {
+  const { root } = await open();
+  expect(btn(root.querySelector('#set-llm-style-section')!, 'Verbindung testen').disabled).toBe(true);
+});
+
+test('the character budget belongs to the writing style section and saves on change', async () => {
+  vi.mocked(api.setStyleCharBudget).mockResolvedValue(undefined);
+  const { root } = await open();
+  expect(root.querySelector('#set-llm-style-section')!.contains(input(root, 'set-llm-budget'))).toBe(true);
+  type(input(root, 'set-llm-budget'), '5000', 'change');
+  await settle();
+  expect(api.setStyleCharBudget).toHaveBeenCalledWith(5000);
+  type(input(root, 'set-llm-budget'), '10', 'change');
+  await settle();
+  expect(api.setStyleCharBudget).toHaveBeenCalledTimes(1);
+  expect(alerts(root)).toEqual(['Bitte ein Zeichenbudget von 5.000 bis 200.000 eingeben.']);
+});
+
+// --- the notices ---
+
+test('spam notice: the spam server is public and a mailbox has the filter on', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([
+    server({ id: 1, private: true }), server({ id: 2, name: 'Cloud', private: false }),
+  ]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 2, model: 'm', no_thinking: false } }));
+  vi.mocked(api.getSpamSettings).mockImplementation(async (id) => spam({ enabled: id === 8 }));
+  const { root } = await open([7, 8]);
+  expect(spamNotice(root)).toBe(true);
+  expect(root.querySelector('#set-llm-spam-section')!.contains(root.querySelector('.spam-notice'))).toBe(true);
+  expect(styleWarning(root)).toBe(false);
+});
+
+test('no spam notice when the public server is only used for the style, even with the filter on', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([
+    server({ id: 1, private: true }), server({ id: 2, name: 'Cloud', private: false }),
+  ]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({
+    style: { server_id: 2, model: 'm', no_thinking: false },
+    spam: { server_id: 1, model: 'm', no_thinking: false },
+  }));
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: true }));
+  const { root } = await open();
+  expect(spamNotice(root)).toBe(false);
+  expect(styleWarning(root)).toBe(true);
+});
+
+test('no spam notice while the filter is off everywhere, or without a spam server', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ private: false })]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: false } }));
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: false }));
+  let { root } = await open();
+  expect(spamNotice(root)).toBe(false);
   document.body.replaceChildren();
-  vi.mocked(api.getLlmSettings).mockResolvedValue(llm({ base_url: 'https://api.openai.com/v1', is_private: false }));
-  root = await open();
-  expect(shown(root)).toBe(true);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks());
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: true }));
+  ({ root } = await open());
+  expect(spamNotice(root)).toBe(false);
+});
+
+test('a private spam server asks nothing and shows no notice', async () => {
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: false } }));
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: true }));
+  const { root } = await open();
+  expect(api.getSpamSettings).not.toHaveBeenCalled();
+  expect(spamNotice(root)).toBe(false);
+});
+
+test('choosing a public server for the spam task shows the notice and choosing a private one hides it', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([
+    server({ id: 1, private: true }), server({ id: 2, name: 'Cloud', private: false }),
+  ]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: false } }));
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: true }));
+  const { root } = await open();
+  expect(spamNotice(root)).toBe(false);
+  pick(select(root, 'set-llm-spam-server'), '2');
+  await settle();
+  await settle();
+  expect(spamNotice(root)).toBe(true);
+  pick(select(root, 'set-llm-spam-server'), '1');
+  await settle();
+  await settle();
+  expect(spamNotice(root)).toBe(false);
+});
+
+test('a privacy notice must not fail silent: when no mailbox can be asked it shows', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ private: false })]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: false } }));
+  vi.mocked(api.getSpamSettings).mockRejectedValue('Datenbankfehler.');
+  const { root } = await open([7]);
+  expect(spamNotice(root)).toBe(true);
   document.body.replaceChildren();
-  vi.mocked(api.getLlmSettings).mockResolvedValue(llm({ base_url: null, is_private: false }));
-  root = await open();
-  expect(shown(root)).toBe(false);
+  vi.mocked(api.getSpamSettings).mockImplementation(async (id) => {
+    if (id === 7) throw new Error('x');
+    return spam({ enabled: false });
+  });
+  const second = await open([7, 8]);
+  expect(spamNotice(second.root)).toBe(false);
 });
 
-test('key field never shows the stored key', async () => {
-  let root = await open();
-  expect(input(root, 'set-llm-key').type).toBe('password');
-  expect(input(root, 'set-llm-key').placeholder).not.toBe('gespeichert');
-  expect(btn(root, 'Schlüssel entfernen').hidden).toBe(true);
-  document.body.replaceChildren();
-  vi.mocked(api.getLlmSettings).mockResolvedValue(llm({ has_api_key: true }));
-  root = await open();
-  expect(input(root, 'set-llm-key').value).toBe('');
-  expect(input(root, 'set-llm-key').placeholder).toBe('gespeichert');
-  vi.mocked(api.setLlmApiKey).mockResolvedValue(llm({ has_api_key: false }));
-  btn(root, 'Schlüssel entfernen').click();
+test('shown() checks the filter again', async () => {
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ private: false })]);
+  vi.mocked(api.getLlmTasks).mockResolvedValue(tasks({ spam: { server_id: 1, model: 'm', no_thinking: false } }));
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: false }));
+  const page = await open();
+  expect(spamNotice(page.root)).toBe(false);
+  vi.mocked(api.getSpamSettings).mockResolvedValue(spam({ enabled: true }));
+  page.shown!();
   await settle();
-  expect(api.setLlmApiKey).toHaveBeenCalledWith(null);
-  expect(input(root, 'set-llm-key').placeholder).not.toBe('gespeichert');
+  await settle();
+  expect(spamNotice(page.root)).toBe(true);
 });
 
-test('save sends settings and a typed key', async () => {
-  const root = await open();
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm({ model: 'm2' }));
-  vi.mocked(api.setLlmApiKey).mockResolvedValue(llm({ model: 'm2', has_api_key: true }));
-  input(root, 'set-llm-model').value = 'm2';
-  input(root, 'set-llm-key').value = 'sk-secret';
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+// --- English and texts ---
+
+test('the page is English', async () => {
+  setLanguage('en');
+  vi.mocked(api.listLlmServers).mockResolvedValue([server({ has_key: true, used_by: ['style', 'spam'] })]);
+  vi.mocked(api.removeLlmServer).mockRejectedValue({ code: 'llm_server_in_use', params: { tasks: 'style, spam' } });
+  const { root } = await open();
+  expect(root.querySelector('#set-llm-servers-title')!.textContent).toBe('Servers');
+  expect(root.querySelector('#set-llm-style-title')!.textContent).toBe('Writing style');
+  expect(root.querySelector('#set-llm-spam-title')!.textContent).toBe('Spam decision');
+  expect(row(root, 1).textContent).toContain('Key set');
+  expect(row(root, 1).textContent).toContain('Writing style, Spam decision');
+  expect([...select(root, 'set-llm-spam-server').options].map((o) => o.textContent)).toEqual(['None', 'Lokal']);
+  btn(row(root, 1), 'Remove').click();
   await settle();
-  expect(api.setLlmSettings).toHaveBeenCalledWith('http://192.168.0.10:1234/v1', 'm2', 30000, false);
-  expect(api.setLlmApiKey).toHaveBeenCalledWith('sk-secret');
-  expect(input(root, 'set-llm-key').value).toBe('');
-  expect(input(root, 'set-llm-key').placeholder).toBe('gespeichert');
+  expect(alerts(root)).toEqual([
+    'The server is still used for Writing style, Spam decision. Please choose another assignment first.',
+  ]);
 });
 
-test('load models switches to a list and a pick sets the model', async () => {
-  const root = await open();
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm());
-  vi.mocked(api.listLlmModels).mockResolvedValue(['llama3', 'qwen3']);
-  btn(root, 'Modelle laden').click();
-  await settle();
-  const select = root.querySelector<HTMLSelectElement>('#set-llm-model-select')!;
-  expect(select.hidden).toBe(false);
-  expect(input(root, 'set-llm-model').hidden).toBe(true);
-  expect(root.querySelector('label[for="set-llm-model-select"]')).not.toBeNull();
-  expect([...select.options].map((o) => o.value)).toEqual(['llama3', 'qwen3', '__other__']);
-  expect(select.value).toBe('qwen3');
-  select.value = 'llama3';
-  select.dispatchEvent(new Event('change'));
-  expect(input(root, 'set-llm-model').value).toBe('llama3');
-  // „Anderes Modell“ brings the text field back.
-  select.value = '__other__';
-  select.dispatchEvent(new Event('change'));
-  expect(select.hidden).toBe(true);
-  expect(input(root, 'set-llm-model').hidden).toBe(false);
-  expect(input(root, 'set-llm-model').value).toBe('llama3');
-});
-
-test('a saved model the server does not list stays selectable', async () => {
-  const root = await open();
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm());
-  vi.mocked(api.listLlmModels).mockResolvedValue(['llama3']);
-  btn(root, 'Modelle laden').click();
-  await settle();
-  const select = root.querySelector<HTMLSelectElement>('#set-llm-model-select')!;
-  expect([...select.options].map((o) => o.textContent)).toEqual(
-    ['qwen3 (nicht in der Liste)', 'llama3', 'Anderes Modell eintragen …'],
-  );
-  expect(select.value).toBe('qwen3');
-});
-
-test('an empty model list keeps the text field', async () => {
-  const root = await open();
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm());
-  vi.mocked(api.listLlmModels).mockResolvedValue([]);
-  btn(root, 'Modelle laden').click();
-  await settle();
-  expect(root.querySelector<HTMLSelectElement>('#set-llm-model-select')!.hidden).toBe(true);
-  expect(root.querySelector('.llm-result')!.textContent).toContain('keine Modelle');
-});
-
-test('test connection shows result', async () => {
-  const root = await open();
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm());
-  vi.mocked(api.testLlmEndpoint).mockResolvedValueOnce({ code: 'legacy_text', params: { text: 'Verbindung steht: OK' } });
-  btn(root, 'Verbindung testen').click();
-  await settle();
-  expect(root.querySelector('.llm-result')!.textContent).toBe('Verbindung steht: OK');
-  vi.mocked(api.testLlmEndpoint).mockRejectedValueOnce('Der Endpunkt antwortet nicht.');
-  btn(root, 'Verbindung testen').click();
-  await settle();
-  expect(root.querySelector('.error:not([hidden])')!.textContent).toBe('Der Endpunkt antwortet nicht.');
-});
-
-test('budget outside 5.000 to 200.000 is refused before saving', async () => {
-  const root = await open();
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm({ char_budget: 5000 }));
-  const submit = () => root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-  for (const bad of ['4999', '200001', '0', 'viel']) {
-    input(root, 'set-llm-budget').value = bad;
-    submit();
-    await settle();
-    expect(root.querySelector('.error:not([hidden])')!.textContent)
-      .toBe('Bitte ein Zeichenbudget von 5.000 bis 200.000 eingeben.');
+test('the new texts exist in German and English', async () => {
+  const { de } = await import('./i18n/de');
+  const { en } = await import('./i18n/en');
+  const keys = Object.keys(de).filter((k) => k.startsWith('llm.') || k.startsWith('msg.llm_'));
+  expect(keys.length).toBeGreaterThan(20);
+  for (const k of keys as (keyof typeof de)[]) {
+    expect(en[k], k).toBeTruthy();
+    expect(de[k], k).toBeTruthy();
   }
-  expect(api.setLlmSettings).not.toHaveBeenCalled();
-  input(root, 'set-llm-budget').value = '5000';
-  submit();
-  await settle();
-  expect(api.setLlmSettings).toHaveBeenCalledWith('http://192.168.0.10:1234/v1', 'qwen3', 5000, false);
-});
-
-test('the thinking switch shows the saved value and is saved with the form', async () => {
-  vi.mocked(api.getLlmSettings).mockResolvedValue(llm({ no_thinking: true }));
-  const root = await open();
-  const box = input(root, 'set-llm-no-thinking');
-  expect(box.checked).toBe(true);
-  box.checked = false;
-  vi.mocked(api.setLlmSettings).mockResolvedValue(llm());
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-  await settle();
-  expect(api.setLlmSettings).toHaveBeenCalledWith('http://192.168.0.10:1234/v1', 'qwen3', 30000, false);
-  box.checked = true;
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-  await settle();
-  expect(api.setLlmSettings).toHaveBeenLastCalledWith('http://192.168.0.10:1234/v1', 'qwen3', 30000, true);
 });

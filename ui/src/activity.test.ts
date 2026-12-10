@@ -473,3 +473,30 @@ test('spam filter texts are English', async () => {
     setLanguage('de');
   }
 });
+
+test('a spam filter row with a score shows it before the reason', async () => {
+  const withScore = (score: unknown, reason?: string) =>
+    spamEntry(5, { params_json: JSON.stringify({ from: 'x@bad.com', subject: 'Gewinn', score, ...(reason ? { reason } : {}) }) });
+  let { root } = await open([withScore(92, 'Ein Lockangebot.')]);
+  expect(root.querySelector('.entry-reason')!.textContent).toBe('92 % – Ein Lockangebot.');
+  ({ root } = await open([withScore(92)]));
+  expect(root.querySelector('.entry-reason')!.textContent).toBe('92 %');
+  ({ root } = await open([withScore('92', 'Grund.')]));
+  expect(root.querySelector('.entry-reason')!.textContent).toBe('Begründung: Grund.');
+  ({ root } = await open([withScore(null)]));
+  expect(root.querySelector('.entry-reason')).toBeNull();
+});
+
+test('the score of a spam filter row is shown the same way in English', async () => {
+  setLanguage('en');
+  try {
+    const { root } = await open([
+      spamEntry(5, { params_json: JSON.stringify({ score: 85, reason: 'Looks fake.' }) }),
+      spamEntry(4, { params_json: JSON.stringify({ reason: 'Looks fake.' }) }),
+    ]);
+    const reasons = [...root.querySelectorAll('.entry-reason')].map((e) => e.textContent);
+    expect(reasons).toEqual(['85 % – Looks fake.', 'Reason: Looks fake.']);
+  } finally {
+    setLanguage('de');
+  }
+});

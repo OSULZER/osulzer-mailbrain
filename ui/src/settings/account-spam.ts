@@ -2,7 +2,12 @@ import { api, errorText, type SpamSettings } from '../api';
 import { button, el, errorLine, keepFocus, setError } from '../dom';
 import { t } from '../i18n';
 import { latestAnswer } from '../latest';
-import { section, switchControl } from './controls';
+import { createRatings } from './account-spam-ratings';
+import { field, section, switchControl, textInput } from './controls';
+
+const THRESHOLD_MIN = 50;
+const THRESHOLD_MAX = 100;
+const THRESHOLD_STEP = 5;
 
 /** The junk folder in use, or why the filter moves nothing; `null`: a folder is in use. */
 function junkProblem(s: SpamSettings): string | null {
@@ -22,8 +27,8 @@ function lineWithLink(text: string, linkText: string, id: string, open: () => vo
 
 /**
  * The account page „Spam-Filter“: the switch of this account, the junk folder in use, the notice
- * for an endpoint that is not private, the mails still waiting for the check, what is checked, and
- * the sound switch (for all accounts).
+ * for an endpoint that is not private, the mails still waiting for the check, what is checked, the
+ * threshold slider, the sound switch (for all accounts), and the list of the latest ratings.
  * Its own mount like the style page, since its state is not part of the account settings.
  * Returns the dispose function.
  */
@@ -36,9 +41,13 @@ export function mountSpamSettings(
   /** The error of the section; it survives a re-render. */
   let error: string | null = null;
   const filterCalls = latestAnswer();
+  const thresholdCalls = latestAnswer();
+  const ratings = createRatings(accountId);
 
   const loadError = errorLine();
-  root.append(loadError);
+  // The section is rebuilt on every change; the list of ratings keeps its own element.
+  const host = el('div');
+  root.append(loadError, host, ratings.root);
   let shown: HTMLElement | null = null;
   /** The alert element of the shown section. */
   let shownError: HTMLElement | null = null;
@@ -69,6 +78,8 @@ export function mountSpamSettings(
       : lineWithLink(problem, t('spam.go_to_folders'), 'set-spam-open-folders', openFolders));
     sec.append(el('p', 'muted', t('spam.what')), el('p', 'muted', t('spam.what_move')));
 
+    sec.append(thresholdControl(s.threshold));
+
     const sound = switchControl('set-spam-sound', t('spam.sound'));
     sound.checked = s.sound;
     sound.addEventListener('change', () => void setSound(sound.checked));
@@ -77,7 +88,27 @@ export function mountSpamSettings(
     const old = shown;
     shown = sec;
     if (old) keepFocus(old, () => { old.replaceWith(sec); return sec; });
-    else root.append(sec);
+    else host.append(sec);
+    ratings.setThreshold(s.threshold);
+  }
+
+  /** The slider „Verschieben ab n %“: the label follows while dragging, the value is saved on release. */
+  function thresholdControl(value: number): HTMLElement {
+    const wrap = el('div');
+    const slider = textInput('range');
+    slider.min = String(THRESHOLD_MIN);
+    slider.max = String(THRESHOLD_MAX);
+    slider.step = String(THRESHOLD_STEP);
+    slider.value = String(value);
+    const box = field(t('spam.threshold', { n: value }), slider, 'set-spam-threshold');
+    const label = box.querySelector('label')!;
+    label.id = 'set-spam-threshold-label';
+    slider.addEventListener('input', () => {
+      label.textContent = t('spam.threshold', { n: slider.value });
+    });
+    slider.addEventListener('change', () => void setThreshold(Number(slider.value)));
+    wrap.append(box, el('p', 'muted', t('spam.threshold_hint')));
+    return wrap;
   }
 
   function showError(text: string | null): void {
@@ -102,6 +133,21 @@ export function mountSpamSettings(
     } catch (e) {
       // A newer call answers for the switch; this one only puts it back to what is saved.
       if (disposed || !filterCalls.isNewest(mine)) return;
+      showError(errorText(e));
+    }
+  }
+
+  async function setThreshold(value: number): Promise<void> {
+    const mine = thresholdCalls.start();
+    clearError();
+    try {
+      const fresh = await api.setSpamThreshold(accountId, value);
+      if (disposed || !thresholdCalls.accept(mine)) return;
+      settings = fresh;
+      render();
+    } catch (e) {
+      // The refresh puts the slider back to what is saved.
+      if (disposed || !thresholdCalls.isNewest(mine)) return;
       showError(errorText(e));
     }
   }
@@ -132,6 +178,7 @@ export function mountSpamSettings(
 
   return () => {
     disposed = true;
+    ratings.dispose();
     root.replaceChildren();
   };
 }

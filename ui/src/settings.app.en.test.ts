@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import type { AttachmentSettings, LlmSettings, StyleSettings } from './api';
+import type { AttachmentSettings, StyleSettings } from './api';
 
 vi.mock('./api', async (importOriginal) => {
   const real = await importOriginal<typeof import('./api')>();
@@ -8,14 +8,13 @@ vi.mock('./api', async (importOriginal) => {
     ...real,
     api: {
       ...real.api,
-      getAttachmentSettings: m(), getLlmSettings: m(), getStyleSettings: m(), onStyleChanged: m(), onActivity: m(),
+      getAttachmentSettings: m(), getStyleSettings: m(), onStyleChanged: m(), onActivity: m(),
     },
   };
 });
 
 const { api } = await import('./api');
 const { createAttachmentSettings } = await import('./settings/app');
-const { createLlmSettings } = await import('./settings/llm');
 const { mountStyleSettings } = await import('./settings/style');
 const { setLanguage } = await import('./i18n');
 
@@ -32,20 +31,6 @@ test('the attachments page is English', async () => {
   await settle();
   expect(page.root.querySelector('#set-att-title')!.textContent).toBe('Attachments');
   expect([...page.root.querySelectorAll('button')].map((b) => b.textContent)).toContain('Clear cache');
-  page.dispose();
-});
-
-test('the language model page is English', async () => {
-  setLanguage('en');
-  vi.mocked(api.getLlmSettings).mockResolvedValue({
-    base_url: null, model: null, char_budget: 40000, has_api_key: true, is_private: true, no_thinking: false,
-  } as LlmSettings);
-  const page = createLlmSettings();
-  document.body.replaceChildren(page.root);
-  await settle();
-  expect(page.root.querySelector('#set-llm-title')!.textContent).toBe('Language model');
-  expect(page.root.querySelector<HTMLInputElement>('#set-llm-key')!.placeholder).toBe('saved');
-  expect([...page.root.querySelectorAll('button')].map((b) => b.textContent)).toContain('Test connection');
   page.dispose();
 });
 
